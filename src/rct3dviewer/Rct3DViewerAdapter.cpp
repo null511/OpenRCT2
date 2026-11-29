@@ -200,6 +200,10 @@ namespace
         {
             additionFlags |= RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BENCH;
         }
+        if (additionEntry != nullptr && additionEntry->flags.has(OpenRCT2::PathAdditionFlag::isBin))
+        {
+            additionFlags |= RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BIN;
+        }
         if (path.isBroken())
         {
             additionFlags |= RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BROKEN;

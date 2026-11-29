@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 45u
+#define RCT3D_OPENRCT2_ABI_VERSION 46u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
 
@@ -208,6 +208,7 @@ typedef struct Rct3DOpenRCT2PaletteEntry
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_LAMP (1u << 0)
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BROKEN (1u << 1)
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BENCH (1u << 2)
+#define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BIN (1u << 3)
 
 typedef enum Rct3DOpenRCT2Status
 {
