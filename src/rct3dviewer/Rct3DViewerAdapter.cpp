@@ -69,6 +69,7 @@
 #include <thread>
 
 static_assert(sizeof(Rct3DOpenRCT2SurfaceData) == 20);
+static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
 static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
 static_assert(sizeof(Rct3DOpenRCT2TreeData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 10);
@@ -1232,6 +1233,11 @@ extern "C"
                 return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "The surface data buffer is smaller than the loaded map.");
             }
 
+            {
+                ScopedNoGraphicsOverride graphicsDataAccess;
+                OpenRCT2::Drawing::initColourMaps();
+            }
+
             for (int32_t y = 0; y < mapSize.y; ++y)
             {
                 for (int32_t x = 0; x < mapSize.x; ++x)
@@ -1251,6 +1257,12 @@ extern "C"
                     const auto edgeIdHash = edgeObject == nullptr ? 0u : HashTerrainEdgeIdentifier(edgeObject->GetIdentifier());
                     const auto waterHeight = surface->getWaterHeight();
                     const auto grassState = static_cast<uint8_t>(surface->getGrassLength() & 0x7);
+                    const auto primaryColour = surface->getPrimarySurfaceColour();
+                    if (static_cast<uint8_t>(primaryColour) >= OpenRCT2::Drawing::kColourNumTotal)
+                    {
+                        return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A surface tile has an invalid primary colour.");
+                    }
+                    const auto paletteIndex = OpenRCT2::Drawing::getColourMapShade(primaryColour, 6);
 
                     output[index] = {
                         surfaceIdHash,
@@ -1264,7 +1276,8 @@ extern "C"
                         static_cast<uint16_t>(waterHeight > surface->getBaseZ() ? waterHeight : 0),
                         grassState,
                         static_cast<uint8_t>(surface->canGrassGrow()),
-                        { 0, 0 },
+                        static_cast<uint8_t>(paletteIndex),
+                        0,
                     };
                 }
             }
