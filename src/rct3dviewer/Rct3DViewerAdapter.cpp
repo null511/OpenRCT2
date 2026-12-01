@@ -13,6 +13,10 @@
 #include "../openrct2/entity/Guest.h"
 #include "../openrct2/entity/EntityList.h"
 #include "../openrct2/GameState.h"
+#include "../openrct2/config/Config.h"
+#include "../openrct2/localisation/Formatter.h"
+#include "../openrct2/localisation/Formatting.h"
+#include "../openrct2/localisation/Localisation.Date.h"
 #include "../openrct2/interface/Cursors.h"
 #include "../openrct2/management/Marketing.h"
 #include "../openrct2/OpenRCT2.h"
@@ -68,6 +72,7 @@
 #include <string_view>
 #include <thread>
 
+static_assert(sizeof(Rct3DOpenRCT2ParkStatus) == 36);
 static_assert(sizeof(Rct3DOpenRCT2SurfaceData) == 20);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
 static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
@@ -95,6 +100,7 @@ struct Rct3DOpenRCT2Context
     bool parkLoaded = false;
     bool previousHeadless = false;
     bool previousNoGraphics = false;
+    std::string previousUserDataPath;
     bool processSettingsCaptured = false;
     bool paletteG1Loaded = false;
     bool paletteGxLoaded = false;
@@ -963,6 +969,7 @@ namespace
     {
         gOpenRCT2Headless = context.previousHeadless;
         gOpenRCT2NoGraphics = context.previousNoGraphics;
+        gCustomUserDataPath = context.previousUserDataPath;
     }
 
     int32_t ValidateContext(Rct3DOpenRCT2Context* context)
@@ -1033,7 +1040,7 @@ extern "C"
 
     int32_t rct3d_openrct2_initialize(
         const char* openrct2_path_utf8, const char* rct2_path_utf8, const char* rct1_path_utf8,
-        Rct3DOpenRCT2Context** out_context)
+        const char* user_data_path_utf8, Rct3DOpenRCT2Context** out_context)
     {
         std::unique_ptr<Rct3DOpenRCT2Context> context;
         try
@@ -1048,10 +1055,11 @@ extern "C"
             *out_context = nullptr;
 
             if (openrct2_path_utf8 == nullptr || rct2_path_utf8 == nullptr || rct1_path_utf8 == nullptr
-                || openrct2_path_utf8[0] == '\0' || rct2_path_utf8[0] == '\0' || rct1_path_utf8[0] == '\0')
+                || user_data_path_utf8 == nullptr || openrct2_path_utf8[0] == '\0' || rct2_path_utf8[0] == '\0'
+                || rct1_path_utf8[0] == '\0' || user_data_path_utf8[0] == '\0')
             {
                 return SetError(
-                    RCT3D_OPENRCT2_INVALID_ARGUMENT, "OpenRCT2, RCT2, and RCT1 data paths are all required.");
+                    RCT3D_OPENRCT2_INVALID_ARGUMENT, "OpenRCT2, RCT2, RCT1, and viewer user data paths are required.");
             }
 
             if (gActiveContext != nullptr)
@@ -1072,14 +1080,21 @@ extern "C"
                 return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The RCT1 data directory does not exist.");
             }
 
+            if (!std::filesystem::is_directory(std::filesystem::u8path(user_data_path_utf8)))
+            {
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The viewer user data directory does not exist.");
+            }
+
             context = std::make_unique<Rct3DOpenRCT2Context>();
             context->ownerThread = std::this_thread::get_id();
             context->previousHeadless = gOpenRCT2Headless;
             context->previousNoGraphics = gOpenRCT2NoGraphics;
+            context->previousUserDataPath = gCustomUserDataPath;
             context->processSettingsCaptured = true;
 
             gOpenRCT2Headless = true;
             gOpenRCT2NoGraphics = true;
+            gCustomUserDataPath = user_data_path_utf8;
             gCustomOpenRCT2DataPath = openrct2_path_utf8;
             gCustomRCT2DataPath = rct2_path_utf8;
             gCustomRCT1DataPath = rct1_path_utf8;
@@ -1982,6 +1997,63 @@ extern "C"
         catch (...)
         {
             return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading the simulated time of day raised an unknown error.");
+        }
+    }
+
+    int32_t rct3d_openrct2_get_park_status(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2ParkStatus* output, char* date_text_utf8,
+        uint32_t date_text_capacity, uint32_t* date_text_length)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK)
+                return state;
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+            if (output == nullptr || date_text_utf8 == nullptr || date_text_length == nullptr || date_text_capacity == 0
+                || date_text_capacity > RCT3D_OPENRCT2_DATE_TEXT_CAPACITY)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid park status or date text output buffer.");
+
+            *date_text_length = 0;
+            date_text_utf8[0] = '\0';
+            const auto& game = OpenRCT2::getGameState();
+            const auto& date = game.date;
+            const auto format = OpenRCT2::Config::Get().general.dateFormat;
+            const auto day = date.GetDay();
+            if (format < DATE_FORMAT_DAY_MONTH_YEAR || format > DATE_FORMAT_YEAR_DAY_MONTH || day < 0 || day >= 31)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Invalid configured date format or park day.");
+
+            OpenRCT2::Formatter ft;
+            ft.Add<::StringId>(OpenRCT2::DateDayNames[day]);
+            ft.Add<int16_t>(date.GetMonth());
+            ft.Add<int16_t>(date.GetYear() + 1);
+            const auto length = OpenRCT2::FormatStringLegacy(
+                date_text_utf8, date_text_capacity, OpenRCT2::DateFormatStringFormatIds[format], ft.Data());
+            if (length >= date_text_capacity)
+            {
+                date_text_utf8[0] = '\0';
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Localized park date exceeds the UTF-8 output buffer.");
+            }
+            if (length == 0)
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "OpenRCT2 returned an empty localized park date.");
+            *date_text_length = static_cast<uint32_t>(length);
+            *output = { game.park.cash, game.park.numGuestsInPark, date.GetYear() + 1, date.GetMonth(), date.GetDay() + 1,
+                game.weatherCurrent.temperature, game.park.rating, game.weatherUpdateTimer,
+                static_cast<uint8_t>(game.park.flags.has(ParkFlag::noMoney)), game.park.guestChangeModifier,
+                static_cast<uint8_t>(game.weatherCurrent.weatherType), static_cast<uint8_t>(game.weatherNext.weatherType) };
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading park status raised an unknown error.");
         }
     }
 
