@@ -80,7 +80,8 @@ static_assert(offsetof(Rct3DOpenRCT2VehicleData, object_id_hash) == 60);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, rotation_frame_mask) == 66);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, spin_position) == 68);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, has_independent_spin) == 69);
-static_assert(sizeof(Rct3DOpenRCT2VehiclePathSample) == 28);
+static_assert(sizeof(Rct3DOpenRCT2VehiclePathSample) == 48);
+static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
 static_assert(sizeof(Rct3DOpenRCT2TrackData) == 36);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
@@ -789,6 +790,8 @@ namespace
                         track.base_height * 8 + sample.z + offsetZ,
                         GetVehiclePitchRadians(sample.pitch), GetVehicleRollRadians(sample.roll),
                         rideId, sample.yaw, subposition,
+                        track.tile_x * 32, track.tile_y * 32, track.base_height * 8,
+                        i, count, static_cast<uint16_t>((track.track_type << 2) | track.direction),
                     };
                     if (!callback(output))
                         return false;
@@ -821,6 +824,7 @@ namespace
         auto progress = static_cast<int32_t>(vehicle.track_progress);
         const bool backwards = vehicle.velocity < 0;
         const auto offsetZ = OpenRCT2::GetRideTypeDescriptor(ride->type).Heights.VehicleZOffset;
+        auto count = OpenRCT2::VehicleGetMoveInfoSize(subposition, type, direction);
         auto readSample = [&]() {
             const auto& sample = gTrackVehicleInfo[static_cast<uint8_t>(subposition)]
                 [(static_cast<uint16_t>(type) << 2) | direction]->info[progress];
@@ -828,14 +832,17 @@ namespace
                 0, location.x + sample.x, location.y + sample.y, location.z + sample.z + offsetZ,
                 GetVehiclePitchRadians(sample.pitch), GetVehicleRollRadians(sample.roll),
                 vehicle.ride.ToUnderlying(), sample.yaw, static_cast<uint8_t>(subposition),
+                location.x, location.y, location.z, static_cast<uint16_t>(progress), count,
+                static_cast<uint16_t>((static_cast<uint16_t>(type) << 2) | direction),
             };
         };
-        auto count = OpenRCT2::VehicleGetMoveInfoSize(subposition, type, direction);
         if (count < 2 || progress >= count)
             return false;
         start = { 0, vehicle.x, vehicle.y, vehicle.z,
             GetVehiclePitchRadians(vehicle.pitch), GetVehicleRollRadians(vehicle.roll),
-            vehicle.ride.ToUnderlying(), vehicle.orientation, static_cast<uint8_t>(subposition) };
+            vehicle.ride.ToUnderlying(), vehicle.orientation, static_cast<uint8_t>(subposition),
+            location.x, location.y, location.z, static_cast<uint16_t>(progress), count,
+            static_cast<uint16_t>((static_cast<uint16_t>(type) << 2) | direction) };
 
         // Only inspect a short, bounded stretch of the native movement path; never move the actual vehicle.
         for (int32_t step = 0; step < 4096; ++step)

@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 47u
+#define RCT3D_OPENRCT2_ABI_VERSION 48u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
 
@@ -129,6 +129,12 @@ typedef struct Rct3DOpenRCT2VehiclePathSample
 	uint16_t ride_id;
 	uint8_t orientation;
 	uint8_t track_subposition;
+	int32_t track_location_x;
+	int32_t track_location_y;
+	int32_t track_location_z;
+	uint16_t track_progress;
+	uint16_t track_progress_total;
+	uint16_t track_type_and_direction;
 } Rct3DOpenRCT2VehiclePathSample;
 
 #pragma pack(push, 1)
