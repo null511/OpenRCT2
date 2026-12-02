@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 50u
+#define RCT3D_OPENRCT2_ABI_VERSION 52u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -135,6 +135,7 @@ typedef struct Rct3DOpenRCT2VehicleData
 	uint16_t rotation_frame_mask;
 	uint8_t spin_position;
 	uint8_t has_independent_spin;
+	uint8_t is_reversed;
 } Rct3DOpenRCT2VehicleData;
 
 typedef struct Rct3DOpenRCT2VehiclePathSample
@@ -205,6 +206,7 @@ typedef struct Rct3DOpenRCT2TrackData
 	uint8_t tunnel_side_mask;
 	uint8_t connection_side_mask;
 	uint8_t is_shop_or_facility;
+	uint32_t object_id_hash;
 } Rct3DOpenRCT2TrackData;
 
 typedef struct Rct3DOpenRCT2RideEntranceData

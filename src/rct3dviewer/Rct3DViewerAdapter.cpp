@@ -85,10 +85,12 @@ static_assert(offsetof(Rct3DOpenRCT2VehicleData, object_id_hash) == 60);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, rotation_frame_mask) == 66);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, spin_position) == 68);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, has_independent_spin) == 69);
+static_assert(offsetof(Rct3DOpenRCT2VehicleData, is_reversed) == 70);
 static_assert(sizeof(Rct3DOpenRCT2VehiclePathSample) == 48);
 static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
-static_assert(sizeof(Rct3DOpenRCT2TrackData) == 36);
+static_assert(sizeof(Rct3DOpenRCT2TrackData) == 40);
+static_assert(offsetof(Rct3DOpenRCT2TrackData, object_id_hash) == 36);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
 static_assert(offsetof(Rct3DOpenRCT2RideEntranceData, station_object_id_hash) == 15);
 static_assert(sizeof(Rct3DOpenRCT2PaletteEntry) == 4);
@@ -420,8 +422,15 @@ namespace
         const auto supportPaletteIndex = OpenRCT2::Drawing::getColourMapShade(colours.supports, 6);
         const auto& descriptor = OpenRCT2::TrackMetadata::GetTrackElementDescriptor(track.getTrackType());
         const auto& rideDescriptor = OpenRCT2::GetRideTypeDescriptor(track.getRideType());
+        const auto isShopOrFacility = rideDescriptor.flags.has(OpenRCT2::RtdFlag::isShopOrFacility);
+        const auto* object = isShopOrFacility
+            ? OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject(OpenRCT2::ObjectType::ride, ride->subtype)
+            : nullptr;
+        const auto objectHash = object == nullptr ? 0u
+            : object->GetIdentifier().empty() ? HashObjectIdentifier(object->GetDescriptor().ToString())
+                                             : HashObjectIdentifier(object->GetIdentifier());
         const auto isFlatRidePlatformBase = rideDescriptor.flags.has(OpenRCT2::RtdFlag::isFlatRide)
-            && !rideDescriptor.flags.has(OpenRCT2::RtdFlag::isShopOrFacility)
+            && !isShopOrFacility
             && rideDescriptor.flags.has(OpenRCT2::RtdFlag::hasSinglePieceStation)
             && track.getTrackType() == rideDescriptor.StartTrackPiece
             && descriptor.definition.group == OpenRCT2::TrackGroup::flatRideBase;
@@ -514,7 +523,8 @@ namespace
             static_cast<uint8_t>(isRidePlatformBase),
             tunnelSideMask,
             connectionSideMask,
-            static_cast<uint8_t>(rideDescriptor.flags.has(OpenRCT2::RtdFlag::isShopOrFacility)),
+            static_cast<uint8_t>(isShopOrFacility),
+            objectHash,
         };
     }
 
@@ -753,6 +763,7 @@ namespace
             visualCarEntry == nullptr ? uint16_t{ 0 } : visualCarEntry->tabRotationMask,
             vehicle.spin_sprite,
             static_cast<uint8_t>(hasIndependentSpin),
+            static_cast<uint8_t>(vehicle.flags.has(OpenRCT2::VehicleFlag::carIsReversed)),
         };
     }
 
