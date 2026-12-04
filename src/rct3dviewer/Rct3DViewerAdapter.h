@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 52u
+#define RCT3D_OPENRCT2_ABI_VERSION 53u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -59,7 +59,7 @@ typedef struct Rct3DOpenRCT2SurfaceData
 	uint8_t grass_state;
 	uint8_t can_grow_grass;
 	uint8_t surface_palette_index;
-	uint8_t reserved;
+	uint8_t park_fences;
 } Rct3DOpenRCT2SurfaceData;
 
 #pragma pack(push, 1)
