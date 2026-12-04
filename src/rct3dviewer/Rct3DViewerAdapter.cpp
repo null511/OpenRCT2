@@ -75,6 +75,7 @@
 static_assert(sizeof(Rct3DOpenRCT2ParkStatus) == 36);
 static_assert(sizeof(Rct3DOpenRCT2SurfaceData) == 20);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
+static_assert(offsetof(Rct3DOpenRCT2SurfaceData, park_fences) == 19);
 static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
 static_assert(sizeof(Rct3DOpenRCT2TreeData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 10);
@@ -1310,7 +1311,7 @@ extern "C"
                         grassState,
                         static_cast<uint8_t>(surface->canGrassGrow()),
                         static_cast<uint8_t>(paletteIndex),
-                        0,
+                        surface->getParkFences(),
                     };
                 }
             }
