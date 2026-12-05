@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 53u
+#define RCT3D_OPENRCT2_ABI_VERSION 56u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -137,6 +137,52 @@ typedef struct Rct3DOpenRCT2VehicleData
 	uint8_t has_independent_spin;
 	uint8_t is_reversed;
 } Rct3DOpenRCT2VehicleData;
+
+/* Sound IDs are native OpenRCT2 SoundId values; 255 means no sound.
+ * Only LOOP_FRICTION and LOOP_LIFT are safe looping candidates. All other
+ * classes, including unknown IDs, must not be looped. Volumes are native
+ * 0..255 values, not linear gains. Velocity is signed 16.16 mph.
+ * Coordinates are native world units. Join entity_id to vehicle data for
+ * train-head identity; sound2_flags contains native lift-hill bit 1. */
+#define RCT3D_AUDIO_SOUND_NONE 0u
+#define RCT3D_AUDIO_SOUND_LOOP_FRICTION 1u
+#define RCT3D_AUDIO_SOUND_LOOP_LIFT 2u
+#define RCT3D_AUDIO_SOUND_SCREAM 3u
+#define RCT3D_AUDIO_SOUND_OTHER 4u
+#pragma pack(push, 1)
+typedef struct Rct3DOpenRCT2VehicleAudio
+{
+    uint16_t entity_id, ride_id;
+    int32_t x, y, z, velocity;
+    uint16_t sound2_flags;
+    uint8_t sound1_id, sound1_volume, sound1_class;
+    uint8_t sound2_id, sound2_volume, sound2_class;
+    int8_t doppler_shift;
+    uint8_t frequency_doubled; /* car entry doubleSoundFrequency bit 0 */
+} Rct3DOpenRCT2VehicleAudio;
+
+/* Station is slot zero, matching native default ride music positioning.
+ * music_object_index and tune_id are native slots (null = 65535 / 255).
+ * music_position is a native PCM byte offset, not a byte offset in the asset;
+ * it may not advance in the headless adapter. track_length and bytes_per_tick
+ * are native metadata, which may be approximate with the dummy audio backend.
+ * status: 0 closed, 1 open, 2 testing, 3 simulating; music_enabled is the
+ * native flag, not proof of audible playback. Circus uses special sound logic.
+ * music_stopped_by_breakdown is the current native stop predicate, not an
+ * event: pending or broken, non-control-failure, and modifier == 255. */
+typedef struct Rct3DOpenRCT2RideAudio
+{
+    uint16_t ride_id, music_object_index;
+    uint32_t music_object_id_hash, music_position;
+    uint64_t track_length, bytes_per_tick;
+    int32_t station_x, station_y, station_z;
+    int32_t sample_rate;
+    uint32_t track_count;
+    uint8_t status, music_enabled, tune_id, station_valid;
+    uint8_t breakdown_pending, broken_down, breakdown_sound_modifier;
+    uint8_t music_stopped_by_breakdown;
+} Rct3DOpenRCT2RideAudio;
+#pragma pack(pop)
 
 typedef struct Rct3DOpenRCT2VehiclePathSample
 {
@@ -294,6 +340,38 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_vehicle_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_vehicle_data(
 	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2VehicleData* output, uint64_t capacity);
+/* Same positioned-vehicle population as get_vehicle_count. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_vehicle_audio(
+    Rct3DOpenRCT2Context* context, Rct3DOpenRCT2VehicleAudio* output, uint64_t capacity);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_ride_audio_count(
+    Rct3DOpenRCT2Context* context, uint64_t* count);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_ride_audio(
+    Rct3DOpenRCT2Context* context, Rct3DOpenRCT2RideAudio* output, uint64_t capacity);
+/* Copies the exact UTF-8 object identifier including its NUL terminator.
+ * required_capacity includes the terminator; capacity 0 queries the size.
+ * A missing music object returns INVALID_STATE. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_ride_music_identifier(
+    Rct3DOpenRCT2Context* context, uint16_t ride_id, char* output, uint64_t capacity, uint64_t* required_capacity);
+/* Read original music track file bytes, not decoded PCM or asset-pack overrides.
+ * A zero capacity queries total_size. Reads at most capacity bytes from offset;
+ * offset == total_size is valid. Outputs are caller-owned, never borrowed. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_read_music_asset(
+    Rct3DOpenRCT2Context* context, uint16_t ride_id, uint32_t track_index, uint64_t offset,
+    uint8_t* output, uint64_t capacity, uint64_t* total_size, uint64_t* bytes_read);
+/* CSS is a container with a sample index; ENCODED is a complete original
+ * WAV, OGG, FLAC, or other file, identified by its contents, not decoded PCM.
+ * For ENCODED sample_index is RCT3D_AUDIO_NO_SAMPLE_INDEX. Values are uint32_t
+ * for ABI stability. Sound IDs outside the native supported range are invalid. */
+#define RCT3D_AUDIO_ASSET_CSS 1u
+#define RCT3D_AUDIO_ASSET_ENCODED 2u
+#define RCT3D_AUDIO_NO_SAMPLE_INDEX UINT32_MAX
+/* capacity 0 queries total_size; offset may equal total_size. Reads at most
+ * capacity bytes into caller-owned storage. Missing assets return INVALID_STATE;
+ * malformed CSS returns INVALID_STATE with details in get_last_error. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_read_sound_asset(
+    Rct3DOpenRCT2Context* context, uint8_t sound_id, uint64_t offset,
+    uint8_t* output, uint64_t capacity, uint64_t* total_size, uint64_t* bytes_read,
+    uint32_t* kind, uint32_t* sample_index, int32_t* modifier);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_vehicle_path_sample_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_vehicle_path_samples(

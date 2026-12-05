@@ -8,6 +8,14 @@
 #include "Rct3DViewerAdapter.h"
 
 #include "../openrct2/Context.h"
+#include "../openrct2/audio/Audio.h"
+#include "../openrct2/audio/AudioContext.h"
+#include "../openrct2/audio/AudioSource.h"
+#include "../openrct2/object/AudioObject.h"
+#include "../openrct2/object/MusicObject.h"
+#include "../openrct2/ride/RideManager.hpp"
+#include "../openrct2/ride/RideEntry.h"
+#include "../openrct2/ui/UiContext.h"
 #include "../openrct2/Date.h"
 #include "../openrct2/Game.h"
 #include "../openrct2/entity/Guest.h"
@@ -64,6 +72,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -72,6 +81,8 @@
 #include <string_view>
 #include <thread>
 
+static_assert(sizeof(Rct3DOpenRCT2VehicleAudio) == 30);
+static_assert(sizeof(Rct3DOpenRCT2RideAudio) == 56);
 static_assert(sizeof(Rct3DOpenRCT2ParkStatus) == 36);
 static_assert(sizeof(Rct3DOpenRCT2SurfaceData) == 20);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
@@ -115,6 +126,83 @@ namespace
     std::mutex gAdapterMutex;
     Rct3DOpenRCT2Context* gActiveContext = nullptr;
     thread_local std::string gLastError;
+
+    // AudioObject owns each source until unload; no mixer or audio device is created.
+    class CapturedAudioSource final : public OpenRCT2::Audio::IAudioSource
+    {
+    public:
+        CapturedAudioSource(std::unique_ptr<OpenRCT2::IStream> stream, uint32_t kind, uint32_t index)
+            : stream(std::move(stream)), kind(kind), index(index), length(this->stream->GetLength()) {}
+        void Release() override { delete this; }
+        bool IsReleased() const override { return false; }
+        // MusicObject uses these methods during loading. Preserve its dummy-backend fallback.
+        int32_t GetBytesPerSecond() const override { return 1378 * 40; }
+        uint64_t GetLength() const override { return length; }
+        size_t Read(void*, uint64_t, size_t) override { return 0; }
+        std::unique_ptr<OpenRCT2::IStream> stream;
+        uint32_t kind;
+        uint32_t index;
+        uint64_t length;
+    };
+
+    class CaptureAudioContext final : public OpenRCT2::Audio::IAudioContext
+    {
+    public:
+        OpenRCT2::Audio::IAudioMixer* GetMixer() override { return nullptr; }
+        std::vector<std::string> GetOutputDevices() override { return {}; }
+        void SetOutputDevice(const std::string&) override {}
+        OpenRCT2::Audio::IAudioSource* CreateStreamFromCSS(
+            std::unique_ptr<OpenRCT2::IStream> stream, uint32_t index) override
+        {
+            return new CapturedAudioSource(std::move(stream), RCT3D_AUDIO_ASSET_CSS, index);
+        }
+        OpenRCT2::Audio::IAudioSource* CreateStreamFromWAV(std::unique_ptr<OpenRCT2::IStream> stream) override
+        {
+            return new CapturedAudioSource(std::move(stream), RCT3D_AUDIO_ASSET_ENCODED, RCT3D_AUDIO_NO_SAMPLE_INDEX);
+        }
+        void StartTitleMusic() override {}
+        void ToggleAllSounds() override {}
+        void PauseSounds() override {}
+        void UnpauseSounds() override {}
+        void StopAll() override {}
+        void StopCrowdSound() override {}
+        void StopRideMusic() override {}
+        void StopTitleMusic() override {}
+        void StopVehicleSounds() override {}
+    };
+
+    uint8_t ClassifyVehicleSound(OpenRCT2::Audio::SoundId id, bool secondary)
+    {
+        using OpenRCT2::Audio::SoundId;
+        switch (id)
+        {
+            case SoundId::null: case SoundId::noScream: return RCT3D_AUDIO_SOUND_NONE;
+            case SoundId::scream1: case SoundId::scream2: case SoundId::scream3:
+            case SoundId::scream4: case SoundId::scream5: case SoundId::scream6:
+            case SoundId::scream7: case SoundId::scream8: return RCT3D_AUDIO_SOUND_SCREAM;
+            default: break;
+        }
+        if (secondary)
+        {
+            switch (id)
+            {
+                case SoundId::liftClassic: case SoundId::liftFrictionWheels: case SoundId::liftArrow:
+                case SoundId::liftWood: case SoundId::liftWildMouse: case SoundId::liftBM:
+                case SoundId::liftRMC: case SoundId::liftFlume: return RCT3D_AUDIO_SOUND_LOOP_LIFT;
+                default: return RCT3D_AUDIO_SOUND_OTHER;
+            }
+        }
+        switch (id)
+        {
+            case SoundId::liftClassic: case SoundId::trackFrictionClassicWood: case SoundId::frictionClassic:
+            case SoundId::goKartEngine: case SoundId::trackFrictionTrain: case SoundId::trackFrictionWater:
+            case SoundId::trackFrictionWood: case SoundId::trackFrictionBM: case SoundId::trackFrictionRMC:
+            case SoundId::liftFrictionWheels: case SoundId::liftArrow: case SoundId::liftWood:
+            case SoundId::liftWildMouse: case SoundId::liftBM: case SoundId::liftRMC: case SoundId::liftFlume:
+                return RCT3D_AUDIO_SOUND_LOOP_FRICTION;
+            default: return RCT3D_AUDIO_SOUND_OTHER;
+        }
+    }
 
     class ScopedNoGraphicsOverride
     {
@@ -999,6 +1087,104 @@ namespace
         return RCT3D_OPENRCT2_OK;
     }
 
+    int32_t ValidateAudioCall(Rct3DOpenRCT2Context* context)
+    {
+        const auto state = ValidateContext(context);
+        if (state != RCT3D_OPENRCT2_OK) return state;
+        if (!context->parkLoaded) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+        return RCT3D_OPENRCT2_OK;
+    }
+
+    Rct3DOpenRCT2RideAudio MakeRideAudio(const OpenRCT2::Ride& ride)
+    {
+        Rct3DOpenRCT2RideAudio result{};
+        result.ride_id = ride.id.ToUnderlying();
+        result.music_object_index = ride.music;
+        result.music_position = ride.musicPosition;
+        result.status = static_cast<uint8_t>(ride.status);
+        result.music_enabled = ride.flags.has(OpenRCT2::RideFlag::music);
+        result.tune_id = ride.musicTuneId;
+        result.breakdown_pending = ride.flags.has(OpenRCT2::RideFlag::breakdownPending);
+        result.broken_down = ride.flags.has(OpenRCT2::RideFlag::brokenDown);
+        result.breakdown_sound_modifier = ride.breakdownSoundModifier;
+        result.music_stopped_by_breakdown = (result.breakdown_pending || result.broken_down)
+            && ride.breakdownReasonPending != OpenRCT2::Breakdown::controlFailure && ride.breakdownSoundModifier == 255;
+        result.sample_rate = 22050;
+        if (result.breakdown_pending || result.broken_down)
+        {
+            auto adjustment = static_cast<int32_t>(ride.breakdownSoundModifier) * 70;
+            result.sample_rate += ride.breakdownReasonPending == OpenRCT2::Breakdown::controlFailure ? adjustment : -adjustment;
+        }
+        const auto& station = ride.getStation();
+        if (!station.start.isNull())
+        {
+            const auto position = station.getStart().toTileCentre();
+            result.station_valid = 1;
+            result.station_x = position.x; result.station_y = position.y; result.station_z = position.z;
+        }
+        auto* music = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject<OpenRCT2::MusicObject>(ride.music);
+        if (music != nullptr)
+        {
+            result.music_object_id_hash = HashObjectIdentifier(music->GetIdentifier());
+            result.track_count = static_cast<uint32_t>(music->GetTrackCount());
+            const auto* track = music->GetTrack(ride.musicTuneId);
+            if (track != nullptr)
+            {
+                result.track_length = track->Size;
+                result.bytes_per_tick = track->BytesPerTick;
+            }
+        }
+        return result;
+    }
+
+    int32_t ValidateCssAsset(CapturedAudioSource& source)
+    {
+        auto& stream = *source.stream;
+        const auto length = stream.GetLength();
+        if (length < 4) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "CSS sound asset has a truncated header.");
+        auto read32 = [&stream]() {
+            uint8_t b[4];
+            stream.Read(b, sizeof(b));
+            return uint32_t(b[0]) | (uint32_t(b[1]) << 8) | (uint32_t(b[2]) << 16) | (uint32_t(b[3]) << 24);
+        };
+        stream.SetPosition(0);
+        const auto count = read32();
+        if (static_cast<uint64_t>(count) > (length - 4) / 4)
+            return SetError(RCT3D_OPENRCT2_INVALID_STATE, "CSS sound asset has a truncated offset table.");
+        if (source.index >= count)
+            return SetError(RCT3D_OPENRCT2_INVALID_STATE, "CSS sound sample index exceeds the offset table.");
+        stream.SetPosition(4 + static_cast<uint64_t>(source.index) * 4);
+        const auto sampleOffset = read32();
+        if (sampleOffset > length || length - sampleOffset < 22)
+            return SetError(RCT3D_OPENRCT2_INVALID_STATE, "CSS sound sample header is truncated.");
+        stream.SetPosition(sampleOffset);
+        const auto pcmLength = read32();
+        if (pcmLength > length - sampleOffset - 22)
+            return SetError(RCT3D_OPENRCT2_INVALID_STATE, "CSS sound sample data is truncated.");
+        return RCT3D_OPENRCT2_OK;
+    }
+
+    int32_t ReadAudioStream(OpenRCT2::IStream& stream, uint64_t offset, uint8_t* output, uint64_t capacity,
+        uint64_t* totalSize, uint64_t* bytesRead)
+    {
+        if (totalSize == nullptr || bytesRead == nullptr || (capacity != 0 && output == nullptr))
+            return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid audio stream output pointer.");
+        *totalSize = stream.GetLength();
+        *bytesRead = 0;
+        if (offset > *totalSize)
+            return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Audio stream offset exceeds its length.");
+        const auto length = std::min(capacity, *totalSize - offset);
+        if (length > static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+            return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Audio stream read exceeds addressable memory.");
+        if (length != 0)
+        {
+            stream.SetPosition(offset);
+            stream.Read(output, length);
+        }
+        *bytesRead = length;
+        return RCT3D_OPENRCT2_OK;
+    }
+
     void ReleaseContextResources(Rct3DOpenRCT2Context* context)
     {
         if (context == nullptr)
@@ -1111,7 +1297,9 @@ extern "C"
             gCustomRCT2DataPath = rct2_path_utf8;
             gCustomRCT1DataPath = rct1_path_utf8;
 
-            context->openrct2 = OpenRCT2::CreateContext();
+            context->openrct2 = OpenRCT2::CreateContext(
+                OpenRCT2::CreatePlatformEnvironment(), std::make_unique<CaptureAudioContext>(),
+                OpenRCT2::Ui::CreateDummyUiContext());
             context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::rct2, rct2_path_utf8);
             context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::rct1, rct1_path_utf8);
             context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::openrct2, openrct2_path_utf8);
@@ -2147,6 +2335,181 @@ extern "C"
         {
             return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying positioned ride vehicle data raised an unknown error.");
         }
+    }
+
+    int32_t rct3d_openrct2_copy_vehicle_audio(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2VehicleAudio* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            uint64_t required = 0;
+            for (const auto* v : OpenRCT2::EntityList<OpenRCT2::Vehicle>())
+                if (v->x != kLocationNull && v->y != kLocationNull && v->z != kLocationNull) ++required;
+            if (capacity < required) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Vehicle audio buffer is too small.");
+            if (required != 0 && output == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Vehicle audio output is null.");
+            uint64_t i = 0;
+            for (const auto* v : OpenRCT2::EntityList<OpenRCT2::Vehicle>())
+            {
+                if (v->x == kLocationNull || v->y == kLocationNull || v->z == kLocationNull) continue;
+                const auto* entry = v->GetRideEntry();
+                const auto doubled = entry != nullptr && v->vehicle_type < std::size(entry->Cars)
+                    && (entry->Cars[v->vehicle_type].doubleSoundFrequency & 1) != 0;
+                output[i++] = { v->id.ToUnderlying(), v->ride.ToUnderlying(), v->x, v->y, v->z, v->velocity,
+                    v->sound2_flags, static_cast<uint8_t>(v->sound1_id), v->sound1_volume,
+                    ClassifyVehicleSound(v->sound1_id, false), static_cast<uint8_t>(v->sound2_id), v->sound2_volume,
+                    ClassifyVehicleSound(v->sound2_id, true), v->dopplerShift, static_cast<uint8_t>(doubled) };
+            }
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying vehicle audio failed."); }
+    }
+
+    int32_t rct3d_openrct2_get_ride_audio_count(Rct3DOpenRCT2Context* context, uint64_t* count)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (count == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Ride audio count is null.");
+            *count = OpenRCT2::RideManager(OpenRCT2::getGameState()).size();
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Counting ride audio failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_ride_audio(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2RideAudio* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            auto rides = OpenRCT2::RideManager(OpenRCT2::getGameState());
+            auto required = rides.size();
+            if (capacity < required) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Ride audio buffer is too small.");
+            if (required != 0 && output == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Ride audio output is null.");
+            size_t i = 0;
+            for (const auto& ride : rides) output[i++] = MakeRideAudio(ride);
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying ride audio failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_ride_music_identifier(
+        Rct3DOpenRCT2Context* context, uint16_t ride_id, char* output, uint64_t capacity, uint64_t* required_capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (required_capacity == nullptr || (capacity != 0 && output == nullptr))
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid music identifier output pointer.");
+            *required_capacity = 0;
+            const auto* ride = OpenRCT2::GetRide(RideId::FromUnderlying(ride_id));
+            if (ride == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Ride ID is invalid.");
+            auto* music = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject<OpenRCT2::MusicObject>(ride->music);
+            if (music == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Ride music object is not loaded.");
+            const auto identifier = music->GetIdentifier();
+            *required_capacity = static_cast<uint64_t>(identifier.size()) + 1;
+            if (capacity == 0) return RCT3D_OPENRCT2_OK;
+            if (capacity < *required_capacity)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Music identifier buffer is too small.");
+            std::memcpy(output, identifier.data(), identifier.size());
+            output[identifier.size()] = '\0';
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying music identifier failed."); }
+    }
+
+    int32_t rct3d_openrct2_read_music_asset(
+        Rct3DOpenRCT2Context* context, uint16_t ride_id, uint32_t track_index, uint64_t offset,
+        uint8_t* output, uint64_t capacity, uint64_t* total_size, uint64_t* bytes_read)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (total_size == nullptr || bytes_read == nullptr || (capacity != 0 && output == nullptr))
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid music asset output pointer.");
+            *total_size = 0; *bytes_read = 0;
+            const auto* ride = OpenRCT2::GetRide(RideId::FromUnderlying(ride_id));
+            if (ride == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Ride ID is invalid.");
+            auto* music = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject<OpenRCT2::MusicObject>(ride->music);
+            if (music == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Ride music object is not loaded.");
+            const auto* track = music->GetTrack(track_index);
+            if (track == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Music track index is invalid.");
+            auto stream = track->Asset.GetStream();
+            if (!stream) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Music asset is unavailable.");
+            return ReadAudioStream(*stream, offset, output, capacity, total_size, bytes_read);
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading music asset failed."); }
+    }
+
+    int32_t rct3d_openrct2_read_sound_asset(
+        Rct3DOpenRCT2Context* context, uint8_t sound_id, uint64_t offset, uint8_t* output,
+        uint64_t capacity, uint64_t* total_size, uint64_t* bytes_read, uint32_t* kind,
+        uint32_t* sample_index, int32_t* modifier)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (total_size == nullptr || bytes_read == nullptr || kind == nullptr || sample_index == nullptr
+                || modifier == nullptr || (capacity != 0 && output == nullptr))
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid sound asset output pointer.");
+            *total_size = 0; *bytes_read = 0; *kind = 0; *sample_index = RCT3D_AUDIO_NO_SAMPLE_INDEX; *modifier = 0;
+            using namespace OpenRCT2::Audio;
+            if (sound_id > static_cast<uint8_t>(SoundId::liftFlume))
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Sound ID is invalid.");
+            auto& manager = OpenRCT2::GetContext()->GetObjectManager();
+            OpenRCT2::ObjectEntryIndex entry;
+            uint32_t index = sound_id;
+            if (sound_id >= static_cast<uint8_t>(SoundId::liftRMC))
+            {
+                entry = manager.GetLoadedObjectEntryIndex(AudioObjectIdentifiers::kOpenRCT2Additional);
+                index -= static_cast<uint8_t>(SoundId::liftRMC);
+            }
+            else
+            {
+                entry = manager.GetLoadedObjectEntryIndex(AudioObjectIdentifiers::kRCT2);
+            }
+            auto* object = manager.GetLoadedObject<OpenRCT2::AudioObject>(entry);
+            auto* source = object == nullptr ? nullptr : dynamic_cast<CapturedAudioSource*>(object->GetSample(index));
+            if (source == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Sound asset is unavailable.");
+            if (source->kind == RCT3D_AUDIO_ASSET_CSS)
+            {
+                const auto validation = ValidateCssAsset(*source);
+                if (validation != RCT3D_OPENRCT2_OK) return validation;
+            }
+            *kind = source->kind;
+            *sample_index = source->index;
+            *modifier = object->GetSampleModifier(index);
+            return ReadAudioStream(*source->stream, offset, output, capacity, total_size, bytes_read);
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading sound asset failed."); }
     }
 
     int32_t rct3d_openrct2_get_vehicle_look_ahead(
