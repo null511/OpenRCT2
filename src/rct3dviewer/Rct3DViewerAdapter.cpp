@@ -114,7 +114,6 @@ struct Rct3DOpenRCT2Context
     bool parkLoaded = false;
     bool previousHeadless = false;
     bool previousNoGraphics = false;
-    std::string previousUserDataPath;
     bool processSettingsCaptured = false;
     bool paletteG1Loaded = false;
     bool paletteGxLoaded = false;
@@ -1069,7 +1068,6 @@ namespace
     {
         gOpenRCT2Headless = context.previousHeadless;
         gOpenRCT2NoGraphics = context.previousNoGraphics;
-        gCustomUserDataPath = context.previousUserDataPath;
     }
 
     int32_t ValidateContext(Rct3DOpenRCT2Context* context)
@@ -1236,9 +1234,7 @@ extern "C"
         return RCT3D_OPENRCT2_ABI_VERSION;
     }
 
-    int32_t rct3d_openrct2_initialize(
-        const char* openrct2_path_utf8, const char* rct2_path_utf8, const char* rct1_path_utf8,
-        const char* user_data_path_utf8, Rct3DOpenRCT2Context** out_context)
+    int32_t rct3d_openrct2_initialize(const char* openrct2_path_utf8, Rct3DOpenRCT2Context** out_context)
     {
         std::unique_ptr<Rct3DOpenRCT2Context> context;
         try
@@ -1252,12 +1248,9 @@ extern "C"
             }
             *out_context = nullptr;
 
-            if (openrct2_path_utf8 == nullptr || rct2_path_utf8 == nullptr || rct1_path_utf8 == nullptr
-                || user_data_path_utf8 == nullptr || openrct2_path_utf8[0] == '\0' || rct2_path_utf8[0] == '\0'
-                || rct1_path_utf8[0] == '\0' || user_data_path_utf8[0] == '\0')
+            if (openrct2_path_utf8 == nullptr || openrct2_path_utf8[0] == '\0')
             {
-                return SetError(
-                    RCT3D_OPENRCT2_INVALID_ARGUMENT, "OpenRCT2, RCT2, RCT1, and viewer user data paths are required.");
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The OpenRCT2 data path is required.");
             }
 
             if (gActiveContext != nullptr)
@@ -1269,39 +1262,19 @@ extern "C"
             {
                 return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The OpenRCT2 data directory does not exist.");
             }
-            if (!std::filesystem::is_directory(std::filesystem::u8path(rct2_path_utf8)))
-            {
-                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The RCT2 data directory does not exist.");
-            }
-            if (!std::filesystem::is_directory(std::filesystem::u8path(rct1_path_utf8)))
-            {
-                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The RCT1 data directory does not exist.");
-            }
-
-            if (!std::filesystem::is_directory(std::filesystem::u8path(user_data_path_utf8)))
-            {
-                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The viewer user data directory does not exist.");
-            }
-
             context = std::make_unique<Rct3DOpenRCT2Context>();
             context->ownerThread = std::this_thread::get_id();
             context->previousHeadless = gOpenRCT2Headless;
             context->previousNoGraphics = gOpenRCT2NoGraphics;
-            context->previousUserDataPath = gCustomUserDataPath;
             context->processSettingsCaptured = true;
 
             gOpenRCT2Headless = true;
             gOpenRCT2NoGraphics = true;
-            gCustomUserDataPath = user_data_path_utf8;
             gCustomOpenRCT2DataPath = openrct2_path_utf8;
-            gCustomRCT2DataPath = rct2_path_utf8;
-            gCustomRCT1DataPath = rct1_path_utf8;
 
             context->openrct2 = OpenRCT2::CreateContext(
                 OpenRCT2::CreatePlatformEnvironment(), std::make_unique<CaptureAudioContext>(),
                 OpenRCT2::Ui::CreateDummyUiContext());
-            context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::rct2, rct2_path_utf8);
-            context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::rct1, rct1_path_utf8);
             context->openrct2->GetPlatformEnvironment().SetBasePath(OpenRCT2::DirBase::openrct2, openrct2_path_utf8);
             gActiveContext = context.get();
 

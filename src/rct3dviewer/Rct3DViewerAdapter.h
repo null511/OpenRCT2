@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 56u
+#define RCT3D_OPENRCT2_ABI_VERSION 57u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -298,8 +298,7 @@ typedef enum Rct3DOpenRCT2Status
 
 RCT3D_OPENRCT2_EXPORT uint32_t rct3d_openrct2_get_abi_version(void);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_initialize(
-	const char* openrct2_path_utf8, const char* rct2_path_utf8, const char* rct1_path_utf8,
-	const char* user_data_path_utf8, Rct3DOpenRCT2Context** out_context);
+	const char* openrct2_path_utf8, Rct3DOpenRCT2Context** out_context);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_load_park(
 	Rct3DOpenRCT2Context* context, const char* park_path_utf8);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_map_dimensions(
