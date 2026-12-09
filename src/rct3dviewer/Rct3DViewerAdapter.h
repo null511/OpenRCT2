@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 61u
+#define RCT3D_OPENRCT2_ABI_VERSION 62u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -284,6 +284,7 @@ typedef struct Rct3DOpenRCT2TrackData
 	uint8_t connection_side_mask;
 	uint8_t is_shop_or_facility;
 	uint32_t object_id_hash;
+	uint8_t is_invisible;
 } Rct3DOpenRCT2TrackData;
 
 typedef struct Rct3DOpenRCT2RideEntranceData
@@ -310,6 +311,7 @@ typedef struct Rct3DOpenRCT2PaletteEntry
 
 #define RCT3D_OPENRCT2_PATH_FLAG_SLOPED (1u << 0)
 #define RCT3D_OPENRCT2_PATH_FLAG_QUEUE (1u << 1)
+#define RCT3D_OPENRCT2_PATH_FLAG_INVISIBLE (1u << 2)
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_LAMP (1u << 0)
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BROKEN (1u << 1)
 #define RCT3D_OPENRCT2_PATH_ADDITION_FLAG_BENCH (1u << 2)

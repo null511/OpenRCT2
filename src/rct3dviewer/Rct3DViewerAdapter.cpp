@@ -115,8 +115,9 @@ static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderData) == 50);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderSpriteInfo) == 9);
-static_assert(sizeof(Rct3DOpenRCT2TrackData) == 40);
+static_assert(sizeof(Rct3DOpenRCT2TrackData) == 41);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, object_id_hash) == 36);
+static_assert(offsetof(Rct3DOpenRCT2TrackData, is_invisible) == 40);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
 static_assert(offsetof(Rct3DOpenRCT2RideEntranceData, station_object_id_hash) == 15);
 static_assert(sizeof(Rct3DOpenRCT2PaletteEntry) == 4);
@@ -365,6 +366,10 @@ namespace
         if (path.isQueue())
         {
             flags |= RCT3D_OPENRCT2_PATH_FLAG_QUEUE;
+        }
+        if (path.isInvisible())
+        {
+            flags |= RCT3D_OPENRCT2_PATH_FLAG_INVISIBLE;
         }
 
         uint8_t additionFlags = 0;
@@ -745,6 +750,7 @@ namespace
             connectionSideMask,
             static_cast<uint8_t>(isShopOrFacility),
             objectHash,
+            static_cast<uint8_t>(track.isInvisible()),
         };
     }
 
