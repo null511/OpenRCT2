@@ -238,14 +238,14 @@ namespace
     {
     public:
         ScopedNoGraphicsOverride()
-            : _previousValue(gOpenRCT2NoGraphics)
+            : _previousValue(OpenRCT2::gOpenRCT2NoGraphics)
         {
-            gOpenRCT2NoGraphics = false;
+            OpenRCT2::gOpenRCT2NoGraphics = false;
         }
 
         ~ScopedNoGraphicsOverride()
         {
-            gOpenRCT2NoGraphics = _previousValue;
+            OpenRCT2::gOpenRCT2NoGraphics = _previousValue;
         }
 
         ScopedNoGraphicsOverride(const ScopedNoGraphicsOverride&) = delete;
@@ -539,7 +539,7 @@ namespace
             wall.baseHeight,
             static_cast<uint8_t>(wall.getDirection()),
             wall.getSlope(),
-            entry == nullptr ? 0u : entry->height,
+            static_cast<uint8_t>(entry == nullptr ? 0u : entry->height),
             static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getPrimaryColour(), 6)),
             static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getSecondaryColour(), 6)),
             static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getTertiaryColour(), 6)),
@@ -1198,9 +1198,9 @@ namespace
 
     void RestoreProcessSettings(const Rct3DOpenRCT2Context& context)
     {
-        gOpenRCT2Headless = context.previousHeadless;
-        gOpenRCT2NoGraphics = context.previousNoGraphics;
-        gCustomOpenRCT2DataPath = context.previousDataPath;
+        OpenRCT2::gOpenRCT2Headless = context.previousHeadless;
+        OpenRCT2::gOpenRCT2NoGraphics = context.previousNoGraphics;
+        OpenRCT2::gCustomOpenRCT2DataPath = context.previousDataPath;
     }
 
     int32_t ValidateContext(Rct3DOpenRCT2Context* context)
@@ -1380,7 +1380,7 @@ namespace
 
         if (context->processSettingsCaptured)
         {
-            gOpenRCT2NoGraphics = false;
+            OpenRCT2::gOpenRCT2NoGraphics = false;
         }
         context->openrct2.reset();
         if (context->processSettingsCaptured)
@@ -1442,14 +1442,14 @@ extern "C"
             }
             context = std::make_unique<Rct3DOpenRCT2Context>();
             context->ownerThread = std::this_thread::get_id();
-            context->previousHeadless = gOpenRCT2Headless;
-            context->previousNoGraphics = gOpenRCT2NoGraphics;
-            context->previousDataPath = gCustomOpenRCT2DataPath;
+            context->previousHeadless = OpenRCT2::gOpenRCT2Headless;
+            context->previousNoGraphics = OpenRCT2::gOpenRCT2NoGraphics;
+            context->previousDataPath = OpenRCT2::gCustomOpenRCT2DataPath;
             context->processSettingsCaptured = true;
 
-            gOpenRCT2Headless = true;
-            gOpenRCT2NoGraphics = false;
-            gCustomOpenRCT2DataPath = openrct2_path_utf8;
+            OpenRCT2::gOpenRCT2Headless = true;
+            OpenRCT2::gOpenRCT2NoGraphics = false;
+            OpenRCT2::gCustomOpenRCT2DataPath = openrct2_path_utf8;
 
             context->openrct2 = OpenRCT2::CreateContext(
                 OpenRCT2::CreatePlatformEnvironment(), std::make_unique<CaptureAudioContext>(),
