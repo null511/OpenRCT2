@@ -11,6 +11,7 @@
 #include "../openrct2/audio/Audio.h"
 #include "../openrct2/audio/AudioContext.h"
 #include "../openrct2/audio/AudioSource.h"
+#include "../openrct2/core/Json.hpp"
 #include "../openrct2/object/AudioObject.h"
 #include "../openrct2/object/MusicObject.h"
 #include "../openrct2/ride/RideManager.hpp"
@@ -19,6 +20,7 @@
 #include "../openrct2/Date.h"
 #include "../openrct2/Game.h"
 #include "../openrct2/entity/Guest.h"
+#include "../openrct2/entity/Staff.h"
 #include "../openrct2/entity/EntityList.h"
 #include "../openrct2/GameState.h"
 #include "../openrct2/config/Config.h"
@@ -30,13 +32,18 @@
 #include "../openrct2/OpenRCT2.h"
 #include "../openrct2/PlatformEnvironment.h"
 #include "../openrct2/drawing/ColourMap.h"
+#include "../openrct2/drawing/Drawing.h"
 #include "../openrct2/drawing/Drawing.Sprite.h"
+#include "../openrct2/drawing/ImageImporter.h"
 #include "../openrct2/drawing/Palette.h"
 #include "../openrct2/drawing/PaletteType.h"
 #include "../openrct2/object/WaterEntry.h"
 #include "../openrct2/object/Object.h"
 #include "../openrct2/object/ObjectManager.h"
+#include "../openrct2/object/PeepAnimationsObject.h"
+#include "../openrct2/object/ObjectLimits.h"
 #include "../openrct2/object/SmallSceneryEntry.h"
+#include "../openrct2/object/WallSceneryEntry.h"
 #include "../openrct2/object/FootpathObject.h"
 #include "../openrct2/object/FootpathRailingsObject.h"
 #include "../openrct2/object/FootpathSurfaceObject.h"
@@ -44,6 +51,8 @@
 #include "../openrct2/object/StationObject.h"
 #include "../openrct2/object/TerrainEdgeObject.h"
 #include "../openrct2/paint/tile_element/Paint.Path.h"
+#include "../openrct2/paint/entity/Paint.Peep.h"
+#include "../openrct2/peep/PeepSpriteIds.h"
 #include "../openrct2/object/TerrainSurfaceObject.h"
 #include "../openrct2/park/Legacy.h"
 #include "../openrct2/rct2/RCT2.h"
@@ -56,6 +65,7 @@
 #include "../openrct2/ride/TrackIteration.h"
 #include "../openrct2/ride/ted/TrackElementDescriptor.h"
 #include "../openrct2/ride/RideColour.h"
+#include "../openrct2/scenario/Scenario.h"
 #include "../openrct2/world/Footpath.h"
 #include "../openrct2/world/Map.h"
 #include "../openrct2/world/Scenery.h"
@@ -64,6 +74,7 @@
 #include "../openrct2/world/tile_element/EntranceElement.h"
 #include "../openrct2/world/tile_element/SurfaceElement.h"
 #include "../openrct2/world/tile_element/SmallSceneryElement.h"
+#include "../openrct2/world/tile_element/WallElement.h"
 #include "../openrct2/world/tile_element/TrackElement.h"
 #include "../openrct2/world/tile_element/TileElement.h"
 #include "../openrct2/world/tile_element/TileElementType.h"
@@ -89,6 +100,7 @@ static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, park_fences) == 19);
 static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
 static_assert(sizeof(Rct3DOpenRCT2TreeData) == 20);
+static_assert(sizeof(Rct3DOpenRCT2WallSceneryData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 10);
 static_assert(sizeof(Rct3DOpenRCT2VehicleData) == 72);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, body_palette_index) == 19);
@@ -101,6 +113,8 @@ static_assert(offsetof(Rct3DOpenRCT2VehicleData, is_reversed) == 70);
 static_assert(sizeof(Rct3DOpenRCT2VehiclePathSample) == 48);
 static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
+static_assert(sizeof(Rct3DOpenRCT2PeepRenderData) == 50);
+static_assert(sizeof(Rct3DOpenRCT2PeepRenderSpriteInfo) == 9);
 static_assert(sizeof(Rct3DOpenRCT2TrackData) == 40);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, object_id_hash) == 36);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
@@ -115,8 +129,10 @@ struct Rct3DOpenRCT2Context
     bool previousHeadless = false;
     bool previousNoGraphics = false;
     bool processSettingsCaptured = false;
-    bool paletteG1Loaded = false;
-    bool paletteGxLoaded = false;
+    std::string previousDataPath;
+    std::set<uint32_t> peepRenderSpriteIds;
+    std::vector<std::string> peepRenderCatalogObjects;
+    uint64_t peepRenderCatalogVersion = 0;
     uint16_t peepEntityId = UINT16_MAX;
 };
 
@@ -125,6 +141,21 @@ namespace
     std::mutex gAdapterMutex;
     Rct3DOpenRCT2Context* gActiveContext = nullptr;
     thread_local std::string gLastError;
+
+    class ScopedDisableAutosave
+    {
+    public:
+        ScopedDisableAutosave()
+            : _frequency(OpenRCT2::Config::Get().general.autosaveFrequency), _previousFrequency(_frequency)
+        {
+            _frequency = AUTOSAVE_NEVER;
+        }
+        ~ScopedDisableAutosave() { _frequency = _previousFrequency; }
+
+    private:
+        int32_t& _frequency;
+        int32_t _previousFrequency;
+    };
 
     // AudioObject owns each source until unload; no mixer or audio device is created.
     class CapturedAudioSource final : public OpenRCT2::Audio::IAudioSource
@@ -255,6 +286,53 @@ namespace
             hash *= 16777619u;
         }
         return hash;
+    }
+
+    json_t MakeObjectIdentityCatalog()
+    {
+        auto records = json_t::array();
+        auto& manager = OpenRCT2::GetContext()->GetObjectManager();
+        const auto add = [&records](const char* category, const OpenRCT2::Object& object,
+                             std::string_view identifier, bool ride) {
+            const auto& descriptor = object.GetDescriptor();
+            const auto descriptorText = descriptor.ToString();
+            const auto hash = HashObjectIdentifier(ride && identifier.empty() ? std::string_view(descriptorText) : identifier);
+            json_t record = { { "Category", category }, { "Hash", hash }, { "Identifier", std::string(identifier) },
+                { "Descriptor", "" } };
+            if (descriptor.GetType() == OpenRCT2::ObjectType::paths
+                || descriptor.Generation == OpenRCT2::ObjectGeneration::dat || object.GetIdentifier().empty())
+                record["Descriptor"] = descriptorText;
+            records.push_back(std::move(record));
+        };
+        const auto addType = [&manager, &add](OpenRCT2::ObjectType type, size_t limit, const char* category, bool ride = false) {
+            for (size_t slot = 0; slot < limit; ++slot)
+            {
+                const auto* object = manager.GetLoadedObject(type, slot);
+                if (object != nullptr) add(category, *object, object->GetIdentifier(), ride);
+            }
+        };
+        addType(OpenRCT2::ObjectType::pathAdditions, OpenRCT2::kMaxPathAdditionObjects, "accessory");
+        addType(OpenRCT2::ObjectType::walls, OpenRCT2::kMaxWallSceneryObjects, "wall");
+        addType(OpenRCT2::ObjectType::footpathSurface, OpenRCT2::kMaxFootpathSurfaceObjects, "surface");
+        addType(OpenRCT2::ObjectType::footpathRailings, OpenRCT2::kMaxFootpathRailingsObjects, "railing");
+        addType(OpenRCT2::ObjectType::ride, OpenRCT2::kMaxRideObjects, "ride", true);
+        for (size_t slot = 0; slot < OpenRCT2::kMaxPathObjects; ++slot)
+        {
+            const auto* object = manager.GetLoadedObject(OpenRCT2::ObjectType::paths, slot);
+            if (object == nullptr) continue;
+            add("railing", *object, object->GetIdentifier(), false);
+            const auto* mapping = GetFootpathMapping(object->GetDescriptor());
+            if (mapping == nullptr)
+            {
+                add("surface", *object, object->GetIdentifier(), false);
+            }
+            else
+            {
+                add("surface", *object, mapping->NormalSurface, false);
+                add("surface", *object, mapping->QueueSurface, false);
+            }
+        }
+        return records;
     }
 
     Rct3DOpenRCT2PathData MakePathData(const OpenRCT2::PathElement& path, int32_t tileX, int32_t tileY)
@@ -442,6 +520,60 @@ namespace
                     {
                         break;
                     }
+                    ++element;
+                }
+            }
+        }
+        return true;
+    }
+
+    Rct3DOpenRCT2WallSceneryData MakeWallSceneryData(
+        const OpenRCT2::WallElement& wall, int32_t tileX, int32_t tileY)
+    {
+        const auto* object = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject(
+            OpenRCT2::ObjectType::walls, wall.getEntryIndex());
+        const auto* entry = wall.getEntry();
+        return {
+            tileX,
+            tileY,
+            wall.baseHeight,
+            static_cast<uint8_t>(wall.getDirection()),
+            wall.getSlope(),
+            entry == nullptr ? 0u : entry->height,
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getPrimaryColour(), 6)),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getSecondaryColour(), 6)),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(wall.getTertiaryColour(), 6)),
+            0,
+            object == nullptr ? 0u : HashObjectIdentifier(object->GetIdentifier()),
+        };
+    }
+
+    template<typename TCallback>
+    bool ForEachWallScenery(TCallback&& callback)
+    {
+        const auto& mapSize = OpenRCT2::getGameState().mapSize;
+        for (int32_t y = 0; y < mapSize.y; ++y)
+        {
+            for (int32_t x = 0; x < mapSize.x; ++x)
+            {
+                auto* element = OpenRCT2::MapGetFirstElementAt(TileCoordsXY(x, y));
+                if (element == nullptr)
+                    return false;
+
+                while (true)
+                {
+                    const bool lastForTile = element->isLastForTile();
+                    const auto* wall = element->asWall();
+                    if (wall != nullptr && !wall->isGhost() && !wall->isInvisible())
+                    {
+                        const auto* object = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject(
+                            OpenRCT2::ObjectType::walls, wall->getEntryIndex());
+                        if (object != nullptr && wall->getEntry() != nullptr
+                            && !callback(MakeWallSceneryData(*wall, x, y)))
+                            return false;
+                    }
+                    if (lastForTile)
+                        break;
                     ++element;
                 }
             }
@@ -1068,6 +1200,7 @@ namespace
     {
         gOpenRCT2Headless = context.previousHeadless;
         gOpenRCT2NoGraphics = context.previousNoGraphics;
+        gCustomOpenRCT2DataPath = context.previousDataPath;
     }
 
     int32_t ValidateContext(Rct3DOpenRCT2Context* context)
@@ -1091,6 +1224,61 @@ namespace
         if (state != RCT3D_OPENRCT2_OK) return state;
         if (!context->parkLoaded) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
         return RCT3D_OPENRCT2_OK;
+    }
+
+    bool IsRenderablePeepSprite(uint32_t id)
+    {
+        const auto* sprite = GfxGetG1Element(id);
+        return sprite != nullptr && sprite->offset != nullptr && sprite->width > 0 && sprite->height > 0
+            && !sprite->flags.has(OpenRCT2::G1Flag::isPalette)
+            && (sprite->flags.has(OpenRCT2::G1Flag::hasRLECompression) || !sprite->flags.has(OpenRCT2::G1Flag::one));
+    }
+
+    bool IsPeepAccessory(uint32_t id)
+    {
+        for (const uint32_t start : { OpenRCT2::kPeepSpriteHatItemStart, OpenRCT2::kPeepSpriteBalloonItemStart,
+                OpenRCT2::kPeepSpriteUmbrellaItemStart })
+            if (id >= start && id < start + 32) return true;
+        return false;
+    }
+
+    void RefreshPeepRenderCatalog(Rct3DOpenRCT2Context& context)
+    {
+        std::vector<std::string> objects;
+        std::vector<OpenRCT2::PeepAnimationsObject*> loaded;
+        auto& manager = OpenRCT2::GetContext()->GetObjectManager();
+        for (size_t slot = 0; slot < OpenRCT2::kMaxPeepAnimationsObjects; ++slot)
+        {
+            auto* object = manager.GetLoadedObject<OpenRCT2::PeepAnimationsObject>(slot);
+            if (object == nullptr) continue;
+            loaded.push_back(object);
+            objects.push_back(std::to_string(slot) + ":" + std::string(object->GetIdentifier()) + ":"
+                + std::to_string(reinterpret_cast<uintptr_t>(object)) + ":"
+                + std::to_string(object->GetBaseImageId()) + ":" + std::to_string(object->GetNumImages()));
+        }
+        if (context.peepRenderCatalogVersion == 0 || context.peepRenderCatalogObjects != objects)
+        {
+            std::set<uint32_t> ids;
+            for (const auto* object : loaded)
+            {
+                const auto base = object->GetBaseImageId();
+                for (uint32_t i = 0; i < object->GetNumImages(); ++i)
+                {
+                    const auto* sprite = GfxGetG1Element(base + i);
+                    if (sprite != nullptr && sprite->offset != nullptr && sprite->width > 0 && sprite->height > 0
+                        && !sprite->flags.has(OpenRCT2::G1Flag::isPalette)
+                        && (sprite->flags.has(OpenRCT2::G1Flag::hasRLECompression) || !sprite->flags.has(OpenRCT2::G1Flag::one)))
+                        ids.insert(base + i);
+                }
+            }
+            for (const uint32_t start : { OpenRCT2::kPeepSpriteHatItemStart, OpenRCT2::kPeepSpriteBalloonItemStart,
+                    OpenRCT2::kPeepSpriteUmbrellaItemStart })
+                for (uint32_t i = 0; i < 32; ++i)
+                    if (IsRenderablePeepSprite(start + i)) ids.insert(start + i);
+            context.peepRenderCatalogObjects = std::move(objects);
+            context.peepRenderSpriteIds = std::move(ids);
+            ++context.peepRenderCatalogVersion;
+        }
     }
 
     Rct3DOpenRCT2RideAudio MakeRideAudio(const OpenRCT2::Ride& ride)
@@ -1195,16 +1383,6 @@ namespace
             gOpenRCT2NoGraphics = false;
         }
         context->openrct2.reset();
-        if (context->paletteG1Loaded)
-        {
-            GfxUnloadG1();
-            context->paletteG1Loaded = false;
-        }
-        if (context->paletteGxLoaded)
-        {
-            GfxUnloadG2PalettesFontsTracks();
-            context->paletteGxLoaded = false;
-        }
         if (context->processSettingsCaptured)
         {
             RestoreProcessSettings(*context);
@@ -1266,10 +1444,11 @@ extern "C"
             context->ownerThread = std::this_thread::get_id();
             context->previousHeadless = gOpenRCT2Headless;
             context->previousNoGraphics = gOpenRCT2NoGraphics;
+            context->previousDataPath = gCustomOpenRCT2DataPath;
             context->processSettingsCaptured = true;
 
             gOpenRCT2Headless = true;
-            gOpenRCT2NoGraphics = true;
+            gOpenRCT2NoGraphics = false;
             gCustomOpenRCT2DataPath = openrct2_path_utf8;
 
             context->openrct2 = OpenRCT2::CreateContext(
@@ -1283,15 +1462,6 @@ extern "C"
                 ReleaseContextResources(context.get());
                 return SetError(RCT3D_OPENRCT2_INITIALIZATION_FAILED, "OpenRCT2 context initialization failed.");
             }
-
-            if (!GfxLoadG1(context->openrct2->GetPlatformEnvironment()))
-            {
-                ReleaseContextResources(context.get());
-                return SetError(RCT3D_OPENRCT2_INITIALIZATION_FAILED, "OpenRCT2's base palette data could not be loaded.");
-            }
-            context->paletteG1Loaded = true;
-            GfxLoadG2PalettesFontsTracks();
-            context->paletteGxLoaded = true;
 
             *out_context = context.release();
             return RCT3D_OPENRCT2_OK;
@@ -1334,13 +1504,11 @@ extern "C"
                 return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The park file path is empty.");
             }
 
-            bool parkLoaded = false;
-            {
-                // No-graphics mode skips object image/palette data while loading the park.
-                // Keep the process headless, but temporarily allow that data to be read.
-                ScopedNoGraphicsOverride graphicsDataAccess;
-                parkLoaded = context->openrct2->LoadParkFromFile(park_path_utf8);
-            }
+            context->parkLoaded = false;
+            context->peepRenderSpriteIds.clear();
+            context->peepRenderCatalogObjects.clear();
+            context->peepRenderCatalogVersion = 0;
+            const bool parkLoaded = context->openrct2->LoadParkFromFile(park_path_utf8);
             if (!parkLoaded)
             {
                 context->parkLoaded = false;
@@ -1689,6 +1857,80 @@ extern "C"
         catch (...)
         {
             return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying map tree data raised an unknown error.");
+        }
+    }
+
+    int32_t rct3d_openrct2_get_wall_scenery_count(Rct3DOpenRCT2Context* context, uint64_t* count)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (count == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The wall scenery count output pointer is null.");
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+
+            *count = 0;
+            if (!ForEachWallScenery([&count](const Rct3DOpenRCT2WallSceneryData&) {
+                    ++*count;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while counting wall scenery.");
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Counting wall scenery raised an unknown error.");
+        }
+    }
+
+    int32_t rct3d_openrct2_copy_wall_scenery_data(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2WallSceneryData* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+
+            uint64_t required = 0;
+            if (!ForEachWallScenery([&required](const Rct3DOpenRCT2WallSceneryData&) {
+                    ++required;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while counting wall scenery.");
+            if (capacity < required)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "The wall scenery data buffer is smaller than the loaded wall count.");
+            if (required > 0 && output == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The wall scenery data output pointer is null.");
+
+            uint64_t index = 0;
+            if (!ForEachWallScenery([&](const Rct3DOpenRCT2WallSceneryData& wall) {
+                    output[index++] = wall;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while copying wall scenery.");
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying wall scenery raised an unknown error.");
         }
     }
 
@@ -2050,6 +2292,7 @@ extern "C"
                 return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
             }
 
+            const ScopedDisableAutosave disableAutosave;
             OpenRCT2::gameStateTick();
             return RCT3D_OPENRCT2_OK;
         }
@@ -2230,6 +2473,249 @@ extern "C"
         }
     }
 
+    int32_t rct3d_openrct2_copy_peep_render_palette(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2PaletteEntry* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (output == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null palette buffer.");
+            if (capacity < 256) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Peep palette buffer is too small.");
+            for (size_t i = 0; i < 256; ++i)
+            {
+                const auto& c = StandardPalette[i];
+                output[i] = { c.red, c.green, c.blue, c.alpha };
+            }
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading peep palette failed."); }
+    }
+
+    int32_t rct3d_openrct2_get_peep_render_catalog(Rct3DOpenRCT2Context* context, uint32_t* ids,
+        uint64_t capacity, uint64_t* count, uint64_t* version)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (count == nullptr || version == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null catalog output.");
+            RefreshPeepRenderCatalog(*context);
+            *count = context->peepRenderSpriteIds.size();
+            *version = context->peepRenderCatalogVersion;
+            if (capacity == 0) return RCT3D_OPENRCT2_OK;
+            if (ids == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null catalog buffer.");
+            if (capacity < *count) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Peep catalog buffer is too small.");
+            std::copy(context->peepRenderSpriteIds.begin(), context->peepRenderSpriteIds.end(), ids);
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading peep catalog failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_peep_render_remaps(
+        Rct3DOpenRCT2Context* context, uint8_t* output, uint64_t capacity, uint32_t* colour_count)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (colour_count == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null colour count.");
+            *colour_count = OpenRCT2::Drawing::kColourNumTotal;
+            if (capacity == 0) return RCT3D_OPENRCT2_OK;
+            if (output == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null remap buffer.");
+            if (capacity < uint64_t(*colour_count) * 256)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Peep remap buffer is too small.");
+            for (uint32_t colour = 0; colour < *colour_count; ++colour)
+            {
+                auto map = GetPaletteMapForColour(static_cast<OpenRCT2::Drawing::FilterPaletteID>(colour));
+                auto palette = map.value_or(OpenRCT2::Drawing::PaletteMap::GetDefault());
+                for (uint32_t i = 0; i < 256; ++i)
+                    output[colour * 256 + i] = static_cast<uint8_t>(palette[i]);
+            }
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading peep remaps failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_peep_render_secondary_base_remap(
+        Rct3DOpenRCT2Context* context, uint8_t* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (output == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null secondary remap buffer.");
+            if (capacity < 256) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Secondary remap buffer is too small.");
+            // Drawing.Sprite.cpp kSecondaryRemapPalette is identity except these three entries.
+            for (uint32_t i = 0; i < 256; ++i) output[i] = static_cast<uint8_t>(i);
+            output[1] = 0xf3; output[2] = 0xf4; output[3] = 0xf5;
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading secondary remap failed."); }
+    }
+
+    int32_t rct3d_openrct2_get_peep_render_count(Rct3DOpenRCT2Context* context, uint64_t* count)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (count == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null peep count.");
+            *count = 0;
+            const auto countPeep = [&](const auto* peep) {
+                if (peep->x != kLocationNull && peep->y != kLocationNull && peep->z != kLocationNull) ++*count;
+            };
+            for (auto* guest : OpenRCT2::EntityList<OpenRCT2::Guest>()) countPeep(guest);
+            for (auto* staff : OpenRCT2::EntityList<OpenRCT2::Staff>()) countPeep(staff);
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Counting peeps failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_peep_render_data(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2PeepRenderData* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            uint64_t count = 0;
+            const auto valid = [](const auto* peep) {
+                return peep->x != kLocationNull && peep->y != kLocationNull && peep->z != kLocationNull;
+            };
+            for (auto* guest : OpenRCT2::EntityList<OpenRCT2::Guest>()) if (valid(guest)) ++count;
+            for (auto* staff : OpenRCT2::EntityList<OpenRCT2::Staff>()) if (valid(staff)) ++count;
+            if (capacity < count) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Peep buffer is too small.");
+            if (count != 0 && output == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null peep buffer.");
+            uint64_t index = 0;
+            const auto append = [&](const OpenRCT2::Peep& peep, const OpenRCT2::Guest* guest) {
+                if (!valid(&peep)) return;
+                uint32_t ids[4] = { kImageIndexUndefined, kImageIndexUndefined, kImageIndexUndefined, kImageIndexUndefined };
+                uint32_t accessories[4] = { kImageIndexUndefined, kImageIndexUndefined, kImageIndexUndefined, kImageIndexUndefined };
+                uint8_t accessoryColour = 255;
+                uint32_t accessoryBase = kImageIndexUndefined;
+                if (guest != nullptr && guest->action != OpenRCT2::PeepActionType::drowning
+                    && guest->action != OpenRCT2::PeepActionType::clap && guest->action != OpenRCT2::PeepActionType::throwUp)
+                {
+                    switch (guest->animationGroup)
+                    {
+                        case OpenRCT2::PeepAnimationGroup::hat:
+                            accessoryBase = OpenRCT2::kPeepSpriteHatItemStart; accessoryColour = static_cast<uint8_t>(guest->hatColour); break;
+                        case OpenRCT2::PeepAnimationGroup::balloon:
+                            accessoryBase = OpenRCT2::kPeepSpriteBalloonItemStart; accessoryColour = static_cast<uint8_t>(guest->balloonColour); break;
+                        case OpenRCT2::PeepAnimationGroup::umbrella:
+                            accessoryBase = OpenRCT2::kPeepSpriteUmbrellaItemStart; accessoryColour = static_cast<uint8_t>(guest->umbrellaColour); break;
+                        default: break;
+                    }
+                }
+                const auto* animation = OpenRCT2::GetContext()->GetObjectManager()
+                    .GetLoadedObject<OpenRCT2::PeepAnimationsObject>(peep.animationObjectIndex);
+                if (animation == nullptr || static_cast<size_t>(peep.animationGroup) >= animation->GetNumAnimationGroups())
+                    throw std::runtime_error("Peep animation object or animation group is not loaded.");
+                {
+                    for (uint32_t rotation = 0; rotation < 4; ++rotation)
+                    {
+                        const auto direction = static_cast<uint8_t>(((peep.orientation + rotation * 8) & 31) >> 3);
+                        const auto image = PaintPeepGetBaseImageAndOffset(peep, direction);
+                        if (image.baseImageId >= animation->GetBaseImageId()
+                            && image.baseImageId - animation->GetBaseImageId() < animation->GetNumImages()
+                            && IsRenderablePeepSprite(image.baseImageId)) ids[rotation] = image.baseImageId;
+                        if (accessoryBase != kImageIndexUndefined)
+                        {
+                            auto frame = image.offset % 6;
+                            if (image.actionAnimationGroup == OpenRCT2::PeepAnimationType::watchRide) frame = 6;
+                            else if (image.actionAnimationGroup == OpenRCT2::PeepAnimationType::sittingIdle) frame = 7;
+                            const auto id = accessoryBase + direction + frame * 4;
+                            if (IsRenderablePeepSprite(id)) accessories[rotation] = id;
+                        }
+                    }
+                }
+                output[index++] = { peep.id.ToUnderlying(), peep.x, peep.y, peep.z,
+                    static_cast<uint8_t>(peep.tShirtColour), guest == nullptr ? uint8_t(255) : static_cast<uint8_t>(guest->trousersColour),
+                    accessoryColour, static_cast<uint8_t>(guest != nullptr), ids[0], ids[1], ids[2], ids[3],
+                    accessories[0], accessories[1], accessories[2], accessories[3] };
+            };
+            for (auto* guest : OpenRCT2::EntityList<OpenRCT2::Guest>()) append(*guest, guest);
+            for (auto* staff : OpenRCT2::EntityList<OpenRCT2::Staff>()) append(*staff, nullptr);
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading peeps failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_peep_render_sprite(Rct3DOpenRCT2Context* context, uint32_t sprite_id,
+        Rct3DOpenRCT2PeepRenderSpriteInfo* info, uint8_t* indices, uint8_t* coverage, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateAudioCall(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (info == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null sprite info.");
+            if (context->peepRenderSpriteIds.count(sprite_id) == 0)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Sprite was not published for peeps in this park.");
+            const auto* sprite = GfxGetG1Element(sprite_id);
+            if (sprite == nullptr || sprite->offset == nullptr || sprite->width <= 0 || sprite->height <= 0
+                || sprite->flags.has(OpenRCT2::G1Flag::isPalette)
+                || (!sprite->flags.has(OpenRCT2::G1Flag::hasRLECompression) && sprite->flags.has(OpenRCT2::G1Flag::one)))
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Peep sprite is missing or unsupported.");
+            *info = { sprite->width, sprite->height, sprite->xOffset, sprite->yOffset, static_cast<uint8_t>(IsPeepAccessory(sprite_id)) };
+            const auto size = static_cast<size_t>(sprite->width) * sprite->height;
+            if (capacity == 0) return RCT3D_OPENRCT2_OK;
+            if (indices == nullptr || coverage == nullptr) return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Null sprite buffer.");
+            if (capacity < size) return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Sprite buffer is too small.");
+            std::memset(indices, 0, size);
+            std::memset(coverage, 0, size);
+            if (!sprite->flags.has(OpenRCT2::G1Flag::hasRLECompression))
+            {
+                std::memcpy(indices, sprite->offset, size);
+                std::memset(coverage, 255, size);
+            }
+            else
+            {
+                for (int32_t y = 0; y < sprite->height; ++y)
+                {
+                    const auto* data = sprite->offset + (sprite->offset[y * 2] | (sprite->offset[y * 2 + 1] << 8));
+                    bool last;
+                    do
+                    {
+                        const uint8_t header = *data++;
+                        const uint32_t x = *data++;
+                        const uint32_t length = header & 0x7f;
+                        last = (header & 0x80) != 0;
+                        if (x + length > static_cast<uint32_t>(sprite->width))
+                            return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Peep sprite contains an invalid RLE run.");
+                        const auto dest = static_cast<size_t>(y) * sprite->width + x;
+                        std::memcpy(indices + dest, data, length);
+                        std::memset(coverage + dest, 255, length);
+                        data += length;
+                    } while (!last);
+                }
+            }
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Decoding peep sprite failed."); }
+    }
+
     int32_t rct3d_openrct2_get_vehicle_count(Rct3DOpenRCT2Context* context, uint64_t* count)
     {
         try
@@ -2379,6 +2865,31 @@ extern "C"
         }
         catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
         catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying ride audio failed."); }
+    }
+
+    int32_t rct3d_openrct2_copy_object_identities(
+        Rct3DOpenRCT2Context* context, char* output, uint64_t capacity, uint64_t* required_capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (!context->parkLoaded) return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+            if (required_capacity == nullptr || (capacity != 0 && output == nullptr))
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid object identity output pointer.");
+            *required_capacity = 0;
+            const auto catalog = MakeObjectIdentityCatalog().dump();
+            *required_capacity = static_cast<uint64_t>(catalog.size()) + 1;
+            if (capacity == 0) return RCT3D_OPENRCT2_OK;
+            if (capacity < *required_capacity)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Object identity buffer is too small.");
+            std::memcpy(output, catalog.c_str(), catalog.size() + 1);
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error) { gLastError = error.what(); return RCT3D_OPENRCT2_INTERNAL_ERROR; }
+        catch (...) { return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying object identities failed."); }
     }
 
     int32_t rct3d_openrct2_copy_ride_music_identifier(

@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 57u
+#define RCT3D_OPENRCT2_ABI_VERSION 61u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
@@ -102,6 +102,21 @@ typedef struct Rct3DOpenRCT2TreeData
 	uint8_t reserved[3];
 	uint32_t object_id_hash;
 } Rct3DOpenRCT2TreeData;
+
+typedef struct Rct3DOpenRCT2WallSceneryData
+{
+	int32_t tile_x;
+	int32_t tile_y;
+	uint8_t base_height;
+	uint8_t direction;
+	uint8_t slope;
+	uint8_t height;
+	uint8_t primary_palette_index;
+	uint8_t secondary_palette_index;
+	uint8_t tertiary_palette_index;
+	uint8_t reserved;
+	uint32_t object_id_hash;
+} Rct3DOpenRCT2WallSceneryData;
 #pragma pack(pop)
 
 typedef struct Rct3DOpenRCT2VehicleData
@@ -220,6 +235,22 @@ typedef struct Rct3DOpenRCT2PeepData
 	uint16_t vehicle_entity_id;
 	uint8_t reserved;
 } Rct3DOpenRCT2PeepData;
+
+/* Sprite IDs are indexed by native camera rotation 0..3. Positions are native units. */
+typedef struct Rct3DOpenRCT2PeepRenderData
+{
+    uint16_t entity_id;
+    int32_t x, y, z;
+    uint8_t primary_colour, secondary_colour, accessory_colour, is_guest;
+    uint32_t sprite_id_0, sprite_id_1, sprite_id_2, sprite_id_3;
+    uint32_t accessory_id_0, accessory_id_1, accessory_id_2, accessory_id_3;
+} Rct3DOpenRCT2PeepRenderData;
+
+typedef struct Rct3DOpenRCT2PeepRenderSpriteInfo
+{
+    int16_t width, height, offset_x, offset_y;
+    uint8_t is_accessory;
+} Rct3DOpenRCT2PeepRenderSpriteInfo;
 #pragma pack(pop)
 
 #pragma pack(push, 1)
@@ -301,6 +332,13 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_initialize(
 	const char* openrct2_path_utf8, Rct3DOpenRCT2Context** out_context);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_load_park(
 	Rct3DOpenRCT2Context* context, const char* park_path_utf8);
+/* Park-scoped UTF-8 JSON array of Category, Hash, Identifier and Descriptor
+ * records. Legacy path surface identifiers may be mapped aliases. Descriptor is
+ * diagnostic for legacy objects or objects with missing identifiers, otherwise empty.
+ * required_capacity includes the NUL; capacity 0 queries the required size.
+ * A nonzero insufficient capacity returns BUFFER_TOO_SMALL without copying. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_object_identities(
+	Rct3DOpenRCT2Context* context, char* output, uint64_t capacity, uint64_t* required_capacity);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_map_dimensions(
 	Rct3DOpenRCT2Context* context, int32_t* width, int32_t* height);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_surface_data(
@@ -313,6 +351,10 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_tree_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_tree_data(
 	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2TreeData* output, uint64_t capacity);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_wall_scenery_count(
+	Rct3DOpenRCT2Context* context, uint64_t* count);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_wall_scenery_data(
+	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2WallSceneryData* output, uint64_t capacity);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_obstacle_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_obstacle_data(
@@ -335,6 +377,27 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_time_of_day_hours(
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_park_status(
 	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2ParkStatus* output,
 	char* date_text_utf8, uint32_t date_text_capacity, uint32_t* date_text_length);
+/* StandardPalette is unlit. Remap is colour_count rows of 256 palette indices.
+ * Source or remapped index 0 is transparent. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_palette(
+    Rct3DOpenRCT2Context* context, Rct3DOpenRCT2PaletteEntry* output, uint64_t capacity);
+/* Enumerates renderable images of all loaded peep animation objects and built-in accessories; version changes when that set changes.
+ * Query with capacity 0, then copy count IDs. Version is scoped to the current park. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_peep_render_catalog(
+    Rct3DOpenRCT2Context* context, uint32_t* ids, uint64_t capacity, uint64_t* count, uint64_t* version);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_remaps(
+	Rct3DOpenRCT2Context* context, uint8_t* output, uint64_t capacity, uint32_t* colour_count);
+/* Base mapping for two-colour sprites before substituting the two 12-entry ramps. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_secondary_base_remap(
+    Rct3DOpenRCT2Context* context, uint8_t* output, uint64_t capacity);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_peep_render_count(Rct3DOpenRCT2Context* context, uint64_t* count);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_data(
+	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2PeepRenderData* output, uint64_t capacity);
+/* Only sprite IDs in the current peep catalog are accepted. Query info with capacity 0;
+ * otherwise indices and coverage each require width*height bytes. Coverage is 0 or 255. */
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_sprite(
+	Rct3DOpenRCT2Context* context, uint32_t sprite_id, Rct3DOpenRCT2PeepRenderSpriteInfo* info,
+	uint8_t* indices, uint8_t* coverage, uint64_t capacity);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_vehicle_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_vehicle_data(
