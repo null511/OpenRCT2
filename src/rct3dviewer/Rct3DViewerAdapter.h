@@ -22,8 +22,9 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 62u
+#define RCT3D_OPENRCT2_ABI_VERSION 64u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
+#define RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY 1024u
 
 typedef struct Rct3DOpenRCT2Context Rct3DOpenRCT2Context;
 
@@ -102,6 +103,18 @@ typedef struct Rct3DOpenRCT2TreeData
 	uint8_t reserved[3];
 	uint32_t object_id_hash;
 } Rct3DOpenRCT2TreeData;
+
+typedef struct Rct3DOpenRCT2SmallSceneryData
+{
+	int32_t x;
+	int32_t y;
+	int32_t z;
+	uint32_t object_id_hash;
+	uint8_t direction;
+	uint8_t primary_palette_index;
+	uint8_t secondary_palette_index;
+	uint8_t tertiary_palette_index;
+} Rct3DOpenRCT2SmallSceneryData;
 
 typedef struct Rct3DOpenRCT2WallSceneryData
 {
@@ -353,6 +366,10 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_tree_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_tree_data(
 	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2TreeData* output, uint64_t capacity);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_small_scenery_count(
+	Rct3DOpenRCT2Context* context, uint64_t* count);
+RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_small_scenery_data(
+	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2SmallSceneryData* output, uint64_t capacity);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_wall_scenery_count(
 	Rct3DOpenRCT2Context* context, uint64_t* count);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_wall_scenery_data(
@@ -378,7 +395,9 @@ RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_time_of_day_hours(
 	Rct3DOpenRCT2Context* context, float* hours);
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_get_park_status(
 	Rct3DOpenRCT2Context* context, Rct3DOpenRCT2ParkStatus* output,
-	char* date_text_utf8, uint32_t date_text_capacity, uint32_t* date_text_length);
+	char* date_text_utf8, uint32_t date_text_capacity, uint32_t* date_text_length,
+	char* money_text_utf8, uint32_t money_text_capacity, uint32_t* money_text_length,
+	char* temperature_text_utf8, uint32_t temperature_text_capacity, uint32_t* temperature_text_length);
 /* StandardPalette is unlit. Remap is colour_count rows of 256 palette indices.
  * Source or remapped index 0 is transparent. */
 RCT3D_OPENRCT2_EXPORT int32_t rct3d_openrct2_copy_peep_render_palette(

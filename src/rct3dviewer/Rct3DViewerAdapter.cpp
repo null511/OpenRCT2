@@ -7,6 +7,7 @@
 
 #include "Rct3DViewerAdapter.h"
 
+#include "../openrct2-ui/UiStringIds.h"
 #include "../openrct2/Context.h"
 #include "../openrct2/audio/Audio.h"
 #include "../openrct2/audio/AudioContext.h"
@@ -24,6 +25,7 @@
 #include "../openrct2/entity/EntityList.h"
 #include "../openrct2/GameState.h"
 #include "../openrct2/config/Config.h"
+#include "../openrct2/localisation/CurrencyTypes.h"
 #include "../openrct2/localisation/Formatter.h"
 #include "../openrct2/localisation/Formatting.h"
 #include "../openrct2/localisation/Localisation.Date.h"
@@ -69,6 +71,7 @@
 #include "../openrct2/world/Footpath.h"
 #include "../openrct2/world/Map.h"
 #include "../openrct2/world/Scenery.h"
+#include "../openrct2/world/Weather.h"
 #include "../openrct2/world/tile_element/Slope.h"
 #include "../openrct2/world/tile_element/PathElement.h"
 #include "../openrct2/world/tile_element/EntranceElement.h"
@@ -100,6 +103,7 @@ static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, park_fences) == 19);
 static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
 static_assert(sizeof(Rct3DOpenRCT2TreeData) == 20);
+static_assert(sizeof(Rct3DOpenRCT2SmallSceneryData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2WallSceneryData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 10);
 static_assert(sizeof(Rct3DOpenRCT2VehicleData) == 72);
@@ -525,6 +529,62 @@ namespace
                     {
                         break;
                     }
+                    ++element;
+                }
+            }
+        }
+        return true;
+    }
+
+    Rct3DOpenRCT2SmallSceneryData MakeSmallSceneryData(
+        const OpenRCT2::SmallSceneryElement& scenery, const OpenRCT2::SmallSceneryEntry& entry,
+        int32_t tileX, int32_t tileY)
+    {
+        const auto offset = entry.flags.has(OpenRCT2::SmallSceneryFlag::occupiesFullTile)
+            ? CoordsXY{ 16, 16 }
+            : SceneryQuadrantOffsets[scenery.getSceneryQuadrant()];
+
+        const auto* object = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject(
+            OpenRCT2::ObjectType::smallScenery, scenery.getEntryIndex());
+        return {
+            tileX * 32 + offset.x,
+            tileY * 32 + offset.y,
+            scenery.getBaseZ(),
+            object == nullptr ? 0u : HashObjectIdentifier(object->GetIdentifier()),
+            static_cast<uint8_t>(scenery.getDirection()),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(scenery.getPrimaryColour(), 6)),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(scenery.getSecondaryColour(), 6)),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(scenery.getTertiaryColour(), 6)),
+        };
+    }
+
+    template<typename TCallback>
+    bool ForEachSmallScenery(TCallback&& callback)
+    {
+        const auto& mapSize = OpenRCT2::getGameState().mapSize;
+        for (int32_t y = 0; y < mapSize.y; ++y)
+        {
+            for (int32_t x = 0; x < mapSize.x; ++x)
+            {
+                auto* element = OpenRCT2::MapGetFirstElementAt(TileCoordsXY(x, y));
+                if (element == nullptr)
+                    return false;
+
+                while (true)
+                {
+                    const bool lastForTile = element->isLastForTile();
+                    const auto* scenery = element->asSmallScenery();
+                    if (scenery != nullptr && !scenery->isGhost() && !scenery->isInvisible())
+                    {
+                        const auto* entry = scenery->getEntry();
+                        const auto* object = OpenRCT2::GetContext()->GetObjectManager().GetLoadedObject(
+                            OpenRCT2::ObjectType::smallScenery, scenery->getEntryIndex());
+                        if (entry != nullptr && object != nullptr && !IsTreeOrShrub(*entry)
+                            && !callback(MakeSmallSceneryData(*scenery, *entry, x, y)))
+                            return false;
+                    }
+                    if (lastForTile)
+                        break;
                     ++element;
                 }
             }
@@ -1866,6 +1926,80 @@ extern "C"
         }
     }
 
+    int32_t rct3d_openrct2_get_small_scenery_count(Rct3DOpenRCT2Context* context, uint64_t* count)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (count == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The small scenery count output pointer is null.");
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+
+            *count = 0;
+            if (!ForEachSmallScenery([&count](const Rct3DOpenRCT2SmallSceneryData&) {
+                    ++*count;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while counting small scenery.");
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Counting small scenery raised an unknown error.");
+        }
+    }
+
+    int32_t rct3d_openrct2_copy_small_scenery_data(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2SmallSceneryData* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK) return state;
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+
+            uint64_t required = 0;
+            if (!ForEachSmallScenery([&required](const Rct3DOpenRCT2SmallSceneryData&) {
+                    ++required;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while counting small scenery.");
+            if (capacity < required)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "The small scenery data buffer is smaller than the loaded object count.");
+            if (required > 0 && output == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The small scenery data output pointer is null.");
+
+            uint64_t index = 0;
+            if (!ForEachSmallScenery([&](const Rct3DOpenRCT2SmallSceneryData& scenery) {
+                    output[index++] = scenery;
+                    return true;
+                }))
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "A map tile has no tile elements while copying small scenery.");
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Copying small scenery raised an unknown error.");
+        }
+    }
+
     int32_t rct3d_openrct2_get_wall_scenery_count(Rct3DOpenRCT2Context* context, uint64_t* count)
     {
         try
@@ -2424,7 +2558,9 @@ extern "C"
 
     int32_t rct3d_openrct2_get_park_status(
         Rct3DOpenRCT2Context* context, Rct3DOpenRCT2ParkStatus* output, char* date_text_utf8,
-        uint32_t date_text_capacity, uint32_t* date_text_length)
+        uint32_t date_text_capacity, uint32_t* date_text_length, char* money_text_utf8, uint32_t money_text_capacity,
+        uint32_t* money_text_length, char* temperature_text_utf8, uint32_t temperature_text_capacity,
+        uint32_t* temperature_text_length)
     {
         try
         {
@@ -2436,11 +2572,19 @@ extern "C"
             if (!context->parkLoaded)
                 return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
             if (output == nullptr || date_text_utf8 == nullptr || date_text_length == nullptr || date_text_capacity == 0
-                || date_text_capacity > RCT3D_OPENRCT2_DATE_TEXT_CAPACITY)
-                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid park status or date text output buffer.");
+                || date_text_capacity > RCT3D_OPENRCT2_DATE_TEXT_CAPACITY || money_text_utf8 == nullptr
+                || money_text_length == nullptr || money_text_capacity == 0
+                || money_text_capacity > RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY || temperature_text_utf8 == nullptr
+                || temperature_text_length == nullptr || temperature_text_capacity == 0
+                || temperature_text_capacity > RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "Invalid park status text output buffer.");
 
             *date_text_length = 0;
+            *money_text_length = 0;
+            *temperature_text_length = 0;
             date_text_utf8[0] = '\0';
+            money_text_utf8[0] = '\0';
+            temperature_text_utf8[0] = '\0';
             const auto& game = OpenRCT2::getGameState();
             const auto& date = game.date;
             const auto format = OpenRCT2::Config::Get().general.dateFormat;
@@ -2462,6 +2606,31 @@ extern "C"
             if (length == 0)
                 return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "OpenRCT2 returned an empty localized park date.");
             *date_text_length = static_cast<uint32_t>(length);
+
+            const auto& config = OpenRCT2::Config::Get().general;
+            if (config.currencyFormat >= OpenRCT2::CurrencyType::count)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Invalid configured currency format.");
+            if (config.temperatureFormat != OpenRCT2::TemperatureUnit::celsius
+                && config.temperatureFormat != OpenRCT2::TemperatureUnit::fahrenheit)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "Invalid configured temperature format.");
+
+            const auto moneyId = game.park.cash < 0 ? OpenRCT2::STR_CURRENCY2DP_NEGATIVE : OpenRCT2::STR_CURRENCY2DP;
+            const auto money = OpenRCT2::FmtString(OpenRCT2::FormatStringID(moneyId, game.park.cash)).WithoutFormatTokens();
+            const auto fahrenheit = config.temperatureFormat == OpenRCT2::TemperatureUnit::fahrenheit;
+            const auto temperature = fahrenheit ? OpenRCT2::Weather::celsiusToFahrenheit(game.weatherCurrent.temperature)
+                                                : game.weatherCurrent.temperature;
+            const auto temperatureId = fahrenheit ? OpenRCT2::STR_FAHRENHEIT_VALUE : OpenRCT2::STR_CELSIUS_VALUE;
+            const auto temperatureText = OpenRCT2::FmtString(
+                OpenRCT2::FormatStringID(temperatureId, static_cast<int16_t>(temperature))).WithoutFormatTokens();
+            if (money.empty() || temperatureText.empty())
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "OpenRCT2 returned empty park status text.");
+            if (money.size() >= money_text_capacity || temperatureText.size() >= temperature_text_capacity)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "Localized park status text exceeds the UTF-8 output buffer.");
+            std::memcpy(money_text_utf8, money.c_str(), money.size() + 1);
+            std::memcpy(temperature_text_utf8, temperatureText.c_str(), temperatureText.size() + 1);
+            *money_text_length = static_cast<uint32_t>(money.size());
+            *temperature_text_length = static_cast<uint32_t>(temperatureText.size());
+
             *output = { game.park.cash, game.park.numGuestsInPark, date.GetYear() + 1, date.GetMonth(), date.GetDay() + 1,
                 game.weatherCurrent.temperature, game.park.rating, game.weatherUpdateTimer,
                 static_cast<uint8_t>(game.park.flags.has(ParkFlag::noMoney)), game.park.guestChangeModifier,
