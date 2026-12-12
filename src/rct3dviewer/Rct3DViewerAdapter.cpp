@@ -2415,6 +2415,44 @@ extern "C"
         }
     }
 
+    int32_t rct3d_openrct2_copy_water_colour(
+        Rct3DOpenRCT2Context* context, Rct3DOpenRCT2PaletteEntry* output, uint64_t capacity)
+    {
+        try
+        {
+            std::lock_guard<std::mutex> lock(gAdapterMutex);
+            gLastError.clear();
+            const auto state = ValidateContext(context);
+            if (state != RCT3D_OPENRCT2_OK)
+                return state;
+            if (!context->parkLoaded)
+                return SetError(RCT3D_OPENRCT2_INVALID_STATE, "No park is loaded.");
+            if (capacity < 1)
+                return SetError(RCT3D_OPENRCT2_BUFFER_TOO_SMALL, "The water colour buffer must contain one entry.");
+            if (output == nullptr)
+                return SetError(RCT3D_OPENRCT2_INVALID_ARGUMENT, "The water colour output pointer is null.");
+
+            // Index 194 is the predominant base shade in the opaque water sprite.
+            constexpr int32_t waterBaseIndex = 194;
+            const auto* palette = GfxGetG1Palette(OpenRCT2::getActiveWaterEntry().mainPalette);
+            if (palette == nullptr || palette->palette == nullptr || waterBaseIndex < palette->startIndex
+                || waterBaseIndex >= palette->startIndex + palette->numColours)
+                return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "The active water palette has no base shade.");
+            const auto& colour = palette->palette[waterBaseIndex - palette->startIndex];
+            *output = { colour.red, colour.green, colour.blue, 255 };
+            return RCT3D_OPENRCT2_OK;
+        }
+        catch (const std::exception& error)
+        {
+            gLastError = error.what();
+            return static_cast<int32_t>(RCT3D_OPENRCT2_INTERNAL_ERROR);
+        }
+        catch (...)
+        {
+            return SetError(RCT3D_OPENRCT2_INTERNAL_ERROR, "Reading the water colour raised an unknown error.");
+        }
+    }
+
     int32_t rct3d_openrct2_advance_simulation(Rct3DOpenRCT2Context* context)
     {
         try
