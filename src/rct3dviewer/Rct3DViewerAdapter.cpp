@@ -114,6 +114,7 @@ static_assert(offsetof(Rct3DOpenRCT2VehicleData, rotation_frame_mask) == 66);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, spin_position) == 68);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, has_independent_spin) == 69);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, is_reversed) == 70);
+static_assert(offsetof(Rct3DOpenRCT2VehicleData, tertiary_palette_index) == 71);
 static_assert(sizeof(Rct3DOpenRCT2VehiclePathSample) == 48);
 static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
@@ -318,6 +319,7 @@ namespace
         };
         addType(OpenRCT2::ObjectType::pathAdditions, OpenRCT2::kMaxPathAdditionObjects, "accessory");
         addType(OpenRCT2::ObjectType::walls, OpenRCT2::kMaxWallSceneryObjects, "wall");
+        addType(OpenRCT2::ObjectType::smallScenery, OpenRCT2::kMaxSmallSceneryObjects, "small_scenery");
         addType(OpenRCT2::ObjectType::footpathSurface, OpenRCT2::kMaxFootpathSurfaceObjects, "surface");
         addType(OpenRCT2::ObjectType::footpathRailings, OpenRCT2::kMaxFootpathRailingsObjects, "railing");
         addType(OpenRCT2::ObjectType::ride, OpenRCT2::kMaxRideObjects, "ride", true);
@@ -1050,6 +1052,7 @@ namespace
             vehicle.spin_sprite,
             static_cast<uint8_t>(hasIndependentSpin),
             static_cast<uint8_t>(vehicle.flags.has(OpenRCT2::VehicleFlag::carIsReversed)),
+            static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(vehicle.colours.Tertiary, 6)),
         };
     }
 

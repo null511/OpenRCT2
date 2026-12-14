@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 64u
+#define RCT3D_OPENRCT2_ABI_VERSION 65u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 #define RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY 1024u
 
@@ -164,6 +164,7 @@ typedef struct Rct3DOpenRCT2VehicleData
 	uint8_t spin_position;
 	uint8_t has_independent_spin;
 	uint8_t is_reversed;
+	uint8_t tertiary_palette_index;
 } Rct3DOpenRCT2VehicleData;
 
 /* Sound IDs are native OpenRCT2 SoundId values; 255 means no sound.
