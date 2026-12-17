@@ -167,8 +167,8 @@ namespace
     class CapturedAudioSource final : public OpenRCT2::Audio::IAudioSource
     {
     public:
-        CapturedAudioSource(std::unique_ptr<OpenRCT2::IStream> stream, uint32_t kind, uint32_t index)
-            : stream(std::move(stream)), kind(kind), index(index), length(this->stream->GetLength()) {}
+        CapturedAudioSource(std::unique_ptr<OpenRCT2::IStream> sourceStream, uint32_t assetKind, uint32_t sampleIndex)
+            : stream(std::move(sourceStream)), kind(assetKind), index(sampleIndex), length(stream->GetLength()) {}
         void Release() override { delete this; }
         bool IsReleased() const override { return false; }
         // MusicObject uses these methods during loading. Preserve its dummy-backend fallback.
