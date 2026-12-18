@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 65u
+#define RCT3D_OPENRCT2_ABI_VERSION 67u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 #define RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY 1024u
 
@@ -83,6 +83,21 @@ typedef struct Rct3DOpenRCT2PathData
 } Rct3DOpenRCT2PathData;
 #pragma pack(pop)
 
+enum Rct3DOpenRCT2ObstacleKind
+{
+	RCT3D_OBSTACLE_OTHER = 0,
+	RCT3D_OBSTACLE_WALL = 1,
+	RCT3D_OBSTACLE_SMALL_SCENERY = 2,
+	RCT3D_OBSTACLE_LARGE_SCENERY = 3,
+};
+
+enum Rct3DOpenRCT2SceneryFlags
+{
+	RCT3D_SCENERY_OCCUPIES_FULL_TILE = 1,
+	RCT3D_SCENERY_V_OFFSET_CENTRE = 2,
+	RCT3D_SCENERY_ALLOW_SUPPORTS_ABOVE = 4,
+};
+
 #pragma pack(push, 1)
 typedef struct Rct3DOpenRCT2ObstacleData
 {
@@ -90,6 +105,10 @@ typedef struct Rct3DOpenRCT2ObstacleData
 	int32_t tile_y;
 	uint8_t base_height;
 	uint8_t clearance_height;
+	uint8_t kind;
+	uint8_t scenery_flags;
+	uint8_t occupied_quadrants;
+	int32_t support_z;
 } Rct3DOpenRCT2ObstacleData;
 #pragma pack(pop)
 

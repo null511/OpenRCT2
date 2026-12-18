@@ -77,6 +77,7 @@
 #include "../openrct2/world/tile_element/EntranceElement.h"
 #include "../openrct2/world/tile_element/SurfaceElement.h"
 #include "../openrct2/world/tile_element/SmallSceneryElement.h"
+#include "../openrct2/world/tile_element/LargeSceneryElement.h"
 #include "../openrct2/world/tile_element/WallElement.h"
 #include "../openrct2/world/tile_element/TrackElement.h"
 #include "../openrct2/world/tile_element/TileElement.h"
@@ -105,7 +106,8 @@ static_assert(sizeof(Rct3DOpenRCT2PathData) == 29);
 static_assert(sizeof(Rct3DOpenRCT2TreeData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2SmallSceneryData) == 20);
 static_assert(sizeof(Rct3DOpenRCT2WallSceneryData) == 20);
-static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 10);
+static_assert(sizeof(Rct3DOpenRCT2ObstacleData) == 17);
+static_assert(offsetof(Rct3DOpenRCT2ObstacleData, support_z) == 13);
 static_assert(sizeof(Rct3DOpenRCT2VehicleData) == 72);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, body_palette_index) == 19);
 static_assert(offsetof(Rct3DOpenRCT2VehicleData, trim_palette_index) == 55);
@@ -668,18 +670,57 @@ namespace
                     {
                         continue;
                     }
-                    switch (element->getType())
+                    const auto type = element->getType();
+                    switch (type)
                     {
                         case OpenRCT2::TileElementType::smallScenery:
                         case OpenRCT2::TileElementType::largeScenery:
                         case OpenRCT2::TileElementType::wall:
                         case OpenRCT2::TileElementType::entrance:
                         case OpenRCT2::TileElementType::banner:
-                            if (!callback(Rct3DOpenRCT2ObstacleData{ x, y, element->baseHeight, element->clearanceHeight }))
+                        {
+                            Rct3DOpenRCT2ObstacleData obstacle{
+                                x, y, element->baseHeight, element->clearanceHeight,
+                                RCT3D_OBSTACLE_OTHER, 0, element->getOccupiedQuadrants(), 0 };
+                            if (type == OpenRCT2::TileElementType::wall)
+                            {
+                                obstacle.kind = RCT3D_OBSTACLE_WALL;
+                            }
+                            else if (const auto* scenery = element->asSmallScenery())
+                            {
+                                obstacle.kind = RCT3D_OBSTACLE_SMALL_SCENERY;
+                                const auto* entry = scenery->getEntry();
+                                if (entry == nullptr)
+                                    throw std::runtime_error("A small scenery element refers to a missing object.");
+                                if (entry->flags.has(OpenRCT2::SmallSceneryFlag::occupiesFullTile))
+                                    obstacle.scenery_flags |= RCT3D_SCENERY_OCCUPIES_FULL_TILE;
+                                if (entry->flags.has(OpenRCT2::SmallSceneryFlag::vOffsetCentre))
+                                    obstacle.scenery_flags |= RCT3D_SCENERY_V_OFFSET_CENTRE;
+                                if (entry->flags.has(OpenRCT2::SmallSceneryFlag::allowSupportsAbove))
+                                {
+                                    obstacle.scenery_flags |= RCT3D_SCENERY_ALLOW_SUPPORTS_ABOVE;
+                                    obstacle.support_z = scenery->getBaseZ() + entry->height;
+                                }
+                            }
+                            else if (const auto* largeScenery = element->asLargeScenery())
+                            {
+                                obstacle.kind = RCT3D_OBSTACLE_LARGE_SCENERY;
+                                const auto* entry = largeScenery->getEntry();
+                                if (entry == nullptr || largeScenery->getSequenceIndex() >= entry->tiles.size())
+                                    throw std::runtime_error("A large scenery element refers to a missing object or invalid tile sequence.");
+                                const auto& tile = entry->tiles[largeScenery->getSequenceIndex()];
+                                if (tile.hasSupports && tile.allowSupportsAbove)
+                                {
+                                    obstacle.scenery_flags |= RCT3D_SCENERY_ALLOW_SUPPORTS_ABOVE;
+                                    obstacle.support_z = OpenRCT2::Numerics::ceil2(largeScenery->getClearanceZ() + 15, 16);
+                                }
+                            }
+                            if (!callback(obstacle))
                             {
                                 return false;
                             }
                             break;
+                        }
                         default:
                             break;
                     }
