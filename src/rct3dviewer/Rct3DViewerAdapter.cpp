@@ -98,7 +98,7 @@
 
 static_assert(sizeof(Rct3DOpenRCT2VehicleAudio) == 30);
 static_assert(sizeof(Rct3DOpenRCT2RideAudio) == 56);
-static_assert(sizeof(Rct3DOpenRCT2ParkStatus) == 36);
+static_assert(sizeof(Rct3DOpenRCT2ParkStatus) == 37);
 static_assert(sizeof(Rct3DOpenRCT2SurfaceData) == 20);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, surface_palette_index) == 18);
 static_assert(offsetof(Rct3DOpenRCT2SurfaceData, park_fences) == 19);
@@ -2716,7 +2716,8 @@ extern "C"
             *output = { game.park.cash, game.park.numGuestsInPark, date.GetYear() + 1, date.GetMonth(), date.GetDay() + 1,
                 game.weatherCurrent.temperature, game.park.rating, game.weatherUpdateTimer,
                 static_cast<uint8_t>(game.park.flags.has(ParkFlag::noMoney)), game.park.guestChangeModifier,
-                static_cast<uint8_t>(game.weatherCurrent.weatherType), static_cast<uint8_t>(game.weatherNext.weatherType) };
+                static_cast<uint8_t>(game.weatherCurrent.weatherType), static_cast<uint8_t>(game.weatherNext.weatherType),
+                game.weatherCurrent.weatherGloom };
             return RCT3D_OPENRCT2_OK;
         }
         catch (const std::exception& error)

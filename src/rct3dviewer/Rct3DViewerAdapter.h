@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 67u
+#define RCT3D_OPENRCT2_ABI_VERSION 68u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 #define RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY 1024u
 
@@ -43,6 +43,7 @@ typedef struct Rct3DOpenRCT2ParkStatus
 	uint8_t guest_change;
 	uint8_t weather;
 	uint8_t next_weather;
+	uint8_t weather_gloom;
 } Rct3DOpenRCT2ParkStatus;
 #pragma pack(pop)
 
