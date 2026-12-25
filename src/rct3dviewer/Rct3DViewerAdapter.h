@@ -22,7 +22,7 @@ extern "C"
 {
 #endif
 
-#define RCT3D_OPENRCT2_ABI_VERSION 68u
+#define RCT3D_OPENRCT2_ABI_VERSION 69u
 #define RCT3D_OPENRCT2_DATE_TEXT_CAPACITY 1024u
 #define RCT3D_OPENRCT2_STATUS_TEXT_CAPACITY 1024u
 
@@ -319,6 +319,11 @@ typedef struct Rct3DOpenRCT2TrackData
 	uint8_t is_shop_or_facility;
 	uint32_t object_id_hash;
 	uint8_t is_invisible;
+	/* Maze tiles: unrotated native 16-bit mask and raw wall style
+	 * (0 brick, 1 hedge, 2 ice, 3 wood). Both are zero for other tracks.
+	 * Maze sequence is 0, count is 1, and sequence offsets are zero. */
+	uint16_t maze_entry;
+	uint8_t maze_style;
 } Rct3DOpenRCT2TrackData;
 
 typedef struct Rct3DOpenRCT2RideEntranceData

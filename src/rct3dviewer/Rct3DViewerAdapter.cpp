@@ -33,6 +33,7 @@
 #include "../openrct2/management/Marketing.h"
 #include "../openrct2/OpenRCT2.h"
 #include "../openrct2/PlatformEnvironment.h"
+#include "../openrct2/drawing/Colour.h"
 #include "../openrct2/drawing/ColourMap.h"
 #include "../openrct2/drawing/Drawing.h"
 #include "../openrct2/drawing/Drawing.Sprite.h"
@@ -122,9 +123,11 @@ static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderData) == 50);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderSpriteInfo) == 9);
-static_assert(sizeof(Rct3DOpenRCT2TrackData) == 41);
+static_assert(sizeof(Rct3DOpenRCT2TrackData) == 44);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, object_id_hash) == 36);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, is_invisible) == 40);
+static_assert(offsetof(Rct3DOpenRCT2TrackData, maze_entry) == 41);
+static_assert(offsetof(Rct3DOpenRCT2TrackData, maze_style) == 43);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
 static_assert(offsetof(Rct3DOpenRCT2RideEntranceData, station_object_id_hash) == 15);
 static_assert(sizeof(Rct3DOpenRCT2PaletteEntry) == 4);
@@ -738,6 +741,37 @@ namespace
             throw std::runtime_error("A track element refers to a missing ride.");
         }
 
+        if (track.getTrackType() == OpenRCT2::TrackElemType::maze)
+        {
+            const auto& colours = ride->trackColours[0];
+            const auto style = static_cast<uint8_t>(colours.supports);
+            if (style > 3)
+            {
+                throw std::runtime_error(
+                    "Invalid maze wall style " + std::to_string(style) + " for ride "
+                    + std::to_string(track.getRideIndex().ToUnderlying()) + " at tile (" + std::to_string(tileX)
+                    + ", " + std::to_string(tileY) + "); expected 0..3.");
+            }
+            Rct3DOpenRCT2TrackData result{};
+            result.tile_x = tileX;
+            result.tile_y = tileY;
+            result.track_type = static_cast<uint16_t>(track.getTrackType());
+            result.direction = track.getDirection();
+            result.base_height = track.baseHeight;
+            result.clearance_height = track.clearanceHeight;
+            result.main_palette_index = static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(colours.main, 6));
+            result.additional_palette_index = static_cast<uint8_t>(OpenRCT2::Drawing::getColourMapShade(colours.additional, 6));
+            result.support_palette_index = static_cast<uint8_t>(
+                OpenRCT2::Drawing::getColourMapShade(OpenRCT2::Drawing::Colour::darkBrown, 6));
+            result.sequence_count = 1;
+            result.ride_id = track.getRideIndex().ToUnderlying();
+            result.ride_type = static_cast<uint16_t>(track.getRideType());
+            result.is_invisible = static_cast<uint8_t>(track.isInvisible());
+            result.maze_entry = track.getMazeEntry();
+            result.maze_style = style;
+            return result;
+        }
+
         const auto colourScheme = track.getColourScheme();
         if (colourScheme >= kNumRideColourSchemes)
         {
@@ -854,6 +888,8 @@ namespace
             static_cast<uint8_t>(isShopOrFacility),
             objectHash,
             static_cast<uint8_t>(track.isInvisible()),
+            0,
+            0,
         };
     }
 
@@ -881,10 +917,7 @@ namespace
                 {
                     const bool lastForTile = element->isLastForTile();
                     const auto* track = element->asTrack();
-                    // Maze tiles use the track element's mazeEntry storage, which overlaps
-                    // the ride sequence field. That byte is maze data, not a sequence index.
-                    if (track != nullptr && !track->isGhost() && track->getTrackType() != OpenRCT2::TrackElemType::maze
-                        && !callback(MakeTrackData(*track, x, y)))
+                    if (track != nullptr && !track->isGhost() && !callback(MakeTrackData(*track, x, y)))
                     {
                         return false;
                     }
@@ -1112,7 +1145,7 @@ namespace
 
         uint32_t pathId = 0;
         return ForEachTrack([&](const Rct3DOpenRCT2TrackData& track) {
-            if (track.sequence != 0)
+            if (track.sequence != 0 || track.track_type == static_cast<uint16_t>(OpenRCT2::TrackElemType::maze))
                 return true;
             const auto* ride = OpenRCT2::GetRide(RideId::FromUnderlying(track.ride_id));
             if (ride == nullptr)
@@ -2622,9 +2655,7 @@ extern "C"
             }
 
             const auto& date = OpenRCT2::getGameState().date;
-            const auto daysInMonth = OpenRCT2::Date::GetDaysInMonth(date.GetMonth());
-            const auto ticksWithinDay = (static_cast<uint32_t>(date.monthTicks) * daysInMonth) & 0xFFFF;
-            *hours = static_cast<float>(ticksWithinDay) * (24.0f / 65536.0f);
+            *hours = static_cast<float>(date.monthTicks) * (24.0f / 65536.0f);
             return RCT3D_OPENRCT2_OK;
         }
         catch (const std::exception& error)
