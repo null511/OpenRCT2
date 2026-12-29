@@ -123,11 +123,12 @@ static_assert(offsetof(Rct3DOpenRCT2VehiclePathSample, track_location_x) == 28);
 static_assert(sizeof(Rct3DOpenRCT2PeepData) == 26);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderData) == 50);
 static_assert(sizeof(Rct3DOpenRCT2PeepRenderSpriteInfo) == 9);
-static_assert(sizeof(Rct3DOpenRCT2TrackData) == 44);
+static_assert(sizeof(Rct3DOpenRCT2TrackData) == 45);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, object_id_hash) == 36);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, is_invisible) == 40);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, maze_entry) == 41);
 static_assert(offsetof(Rct3DOpenRCT2TrackData, maze_style) == 43);
+static_assert(offsetof(Rct3DOpenRCT2TrackData, is_inverted_variant) == 44);
 static_assert(sizeof(Rct3DOpenRCT2RideEntranceData) == 19);
 static_assert(offsetof(Rct3DOpenRCT2RideEntranceData, station_object_id_hash) == 15);
 static_assert(sizeof(Rct3DOpenRCT2PaletteEntry) == 4);
@@ -890,6 +891,7 @@ namespace
             static_cast<uint8_t>(track.isInvisible()),
             0,
             0,
+            static_cast<uint8_t>(rideDescriptor.flags.has(OpenRCT2::RtdFlag::hasInvertedVariant) && track.isInverted()),
         };
     }
 
